@@ -20,6 +20,7 @@ FILES = [
     "src/core/normalize.js",
     "src/core/xlsx.js",
     "src/core/ledger.js",
+    "src/core/columns.js",
     "src/core/reconcile.js",
     "src/core/report.js",
     "src/page/scan.js",

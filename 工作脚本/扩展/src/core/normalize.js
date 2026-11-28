@@ -245,10 +245,16 @@
 
   /** 两个状态措辞是否语义等价。任一为空时返回 false（无法判断）。 */
   function statusEquivalent(a, b, equivalence) {
-    const ca = canonicalStatus(a, equivalence);
-    const cb = canonicalStatus(b, equivalence);
+    const table = equivalence || DEFAULT_STATUS_EQUIVALENCE;
+    const ca = canonicalStatus(a, table);
+    const cb = canonicalStatus(b, table);
     if (!ca || !cb) return false;
     if (ca === cb) return true;
+    // 两边都得是真的"已知状态词"。canonicalStatus 认不出来时会原样返回，
+    // 那时它没有任何状态语义：照相似度放行会把「生产部 / 生产一部」（0.857）
+    // 判成同一个状态，通用比对里这类短文本到处都是。
+    const known = (k) => Object.prototype.hasOwnProperty.call(table, k);
+    if (!known(ca) || !known(cb)) return false;
     return similarity(ca, cb) >= 0.7;
   }
 

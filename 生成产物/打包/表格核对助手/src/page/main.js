@@ -1,0 +1,513 @@
+/**
+ * main.js —— 把扫描、核对、面板串起来
+ *
+ * 工作方式（对应用户的真实动作）：
+ *   1. 用户在系统里正常操作、正常翻页，工具不替他点任何按钮；
+ *   2. 用户点「识别并核对」，工具读一次当前页；
+ *   3. 用户翻页后页面表格变了，工具监听到变化自动再读一次，
+ *      按工单号并进本轮集合（同一单、重叠行都不会重复计）；
+ *   4. 用户点「都翻完了」，才用累积出的全集判定「忘删」。
+ *
+ * 第 4 步为什么必须有：只看到第一页就判忘删，会把后几页的工单全报成
+ * "该删没删"。那正是用户最怕的假差异，被坑两次就不会再打开这个工具了。
+ */
+
+(function (global) {
+  "use strict";
+
+  if (global.__GONGDAN_ASSIST) return;
+
+  const GD = global.__GD;
+  const nz = GD.norm;
+
+  const STORE_KEY = "ledger_file";
+  const POS_KEY = "panel_pos";
+  const BALL_KEY = "ball_pos";
+  const HINT_KEY = "hint_drag_shown";
+  const MUTATION_DEBOUNCE_MS = 700;
+
+  const state = {
+    ui: null,
+    ledger: null,        // {name, orders, sheet, headerIndex}
+    session: new Map(),  // 归一化工单号 → 工单对象
+    rounds: 0,
+    finalized: false,
+    lastPageIds: "",
+    result: null,
+    pairsInfo: null,     // 当前页与台账的列配对结果
+    sysHeaders: [],      // 页面上这一张表的表头（导出报告时按它出列）
+    busy: false,
+    userPicked: false,   // 用户手动选过台账之后，就不再让「恢复上次」插一脚
+    watch: false,        // 用户用过一次之后才开始监听页面变化
+    observer: null,
+    debounceTimer: null,
+  };
+
+  // ------------------------------------------------------------ 小工具
+  function abToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToAb(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  function toast(msg) {
+    if (state.ui) state.ui.toast(msg);
+  }
+
+  // ------------------------------------------------------------ 台账
+  async function loadLedgerBuffer(buffer, name, opts) {
+    const o = opts || {};
+    const wb = await GD.xlsx.read(buffer);
+    if (!wb.sheets.length) throw new Error("这个文件里没有工作表");
+
+    // 解析是异步的，这中间用户很可能已经自己选了台账。
+    // 恢复旧台账是"锦上添花"，用户的手动选择永远优先，这里直接把结果丢掉。
+    if (o.fromRestore && state.userPicked) return;
+
+    // 一个工作簿常常有好几张表（封面、汇总、说明、真正的数据）。
+    // 不猜"第一张就是数据"，每张都试一遍，取能读出最多记录的那张。
+    let sheet = null;
+    let parsed = null;
+    for (const sh of wb.sheets) {
+      const p = GD.ledger.parseRows(sh.rows, { source: "ledger" });
+      if (!parsed || p.orders.length > parsed.orders.length) {
+        sheet = sh;
+        parsed = p;
+      }
+    }
+    if (wb.sheets.length > 1) {
+      parsed.warnings.push(`这个文件有 ${wb.sheets.length} 个工作表，用的是「${sheet.name}」`);
+    }
+
+    if (!parsed.orders.length) {
+      // 把"到底为什么读不出来"说清楚：是没找到表头，还是找到了但没有能对齐的列
+      const detail = (parsed.warnings || [])
+        .filter((w) => w && !w.includes("不参与比对"))
+        .slice(0, 2)
+        .join("；");
+      throw new Error(
+        detail ||
+          "这份表里没读到数据。请确认表头行下面有内容，且有一列每行都不同（编号 / 单号 / 序号）。"
+      );
+    }
+
+    // 每列的名字/类型/样本值：跟页面上的列配对时要用
+    const columnMeta = GD.columns ? GD.columns.columnMeta(sheet.rows, parsed.headerIndex) : [];
+
+    state.ledger = {
+      name,
+      orders: parsed.orders,
+      sheet: sheet.name,
+      headerIndex: parsed.headerIndex,
+      keyColumn: parsed.keyColumn,
+      keyColumnName: parsed.keyColumnName || "",
+      columnMeta,
+      warnings: parsed.warnings,
+    };
+
+    state.session.clear();
+    state.rounds = 0;
+    state.finalized = false;
+    state.lastPageIds = "";
+    state.result = null;
+
+    state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
+    state.ui.setSession({ count: 0 });
+    state.ui.renderResult(null);
+    state.ui.setPage("尚未识别", "empty");
+    state.ui.setCompare("待识别", "empty");
+
+    // 顺手先跟当前页配一次列，让用户马上看到"它打算比哪几列"
+    try {
+      const probe = GD.scan.readPage();
+      if (probe.ok) buildPairs(probe.info);
+    } catch (e) {
+      // 配对只是预告，失败不影响稍后的核对
+    }
+
+    if (parsed.warnings.length) {
+      state.ui.toast(parsed.warnings[0]);
+    } else {
+      const by = parsed.keyColumnName ? `，按「${parsed.keyColumnName}」对齐` : "";
+      state.ui.toast(`已读入 ${parsed.orders.length} 条${by}`);
+    }
+  }
+
+  function pickLedger() {
+    state.userPicked = true;
+
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".xlsx,.xlsm";
+    input.style.display = "none";
+    // 放在 shadow 里，避免被页面样式干扰
+    state.ui.host.shadowRoot.appendChild(input);
+
+    input.addEventListener("change", async () => {
+      const file = input.files && input.files[0];
+      input.remove();
+      if (!file) return;
+
+      try {
+        state.ui.setPage("正在读台账…", "");
+        const buffer = await file.arrayBuffer();
+        await loadLedgerBuffer(buffer, file.name);
+
+        // 记住这份台账，下次打开同一系统不用再选
+        try {
+          await chrome.storage.local.set({
+            [STORE_KEY]: { name: file.name, data: abToBase64(buffer), savedAt: Date.now() },
+          });
+        } catch (e) {
+          // 文件太大可能超配额，不影响本次使用
+          console.warn("[表格核对助手] 台账未能记住：", e && e.message);
+        }
+      } catch (err) {
+        state.ui.setPage("台账读取失败", "empty");
+        state.ui.toast((err && err.message) || "台账读取失败");
+      }
+    });
+
+    input.click();
+  }
+
+  async function restoreLedger() {
+    try {
+      const got = await chrome.storage.local.get(STORE_KEY);
+      // 读存储是异步的，这中间用户可能已经自己选了台账。
+      // 那以用户为准，别拿上次的旧台账把人家刚选的覆盖掉。
+      if (state.userPicked || state.ledger) return;
+      const saved = got && got[STORE_KEY];
+      if (!saved || !saved.data) return;
+      await loadLedgerBuffer(base64ToAb(saved.data), saved.name, { fromRestore: true });
+      state.ui.toast(`已自动载入上次的台账：${saved.name}`);
+    } catch (e) {
+      console.warn("[表格核对助手] 恢复台账失败：", e && e.message);
+    }
+  }
+
+  // ------------------------------------------------------------ 面板位置
+  // 面板默认贴在右上角，但政务系统的「下一页」常在右下角，挡上了就得能挪。
+  // 位置存在本机，下次打开还在原处。
+  function savePos(key, pos) {
+    if (!pos) return;
+    try {
+      chrome.storage.local.set({ [key]: pos });
+    } catch (e) {
+      // 存位置失败不影响核对，最多下次回到默认位置
+    }
+  }
+
+  async function restorePositions() {
+    try {
+      const got = await chrome.storage.local.get([POS_KEY, BALL_KEY]);
+      if (got && got[POS_KEY]) state.ui.setPosition(got[POS_KEY]);
+      if (got && got[BALL_KEY]) state.ui.setBallPosition(got[BALL_KEY]);
+    } catch (e) {
+      console.warn("[表格核对助手] 恢复面板位置失败：", e && e.message);
+    }
+  }
+
+  // 「面板能拖」这件事光靠光标形状提示没用，第一次打开说一句，之后不再打扰
+  async function maybeShowDragHint() {
+    try {
+      const got = await chrome.storage.local.get(HINT_KEY);
+      if (got && got[HINT_KEY]) return;
+      chrome.storage.local.set({ [HINT_KEY]: 1 });
+      state.ui.toast("面板可以拖：按住标题栏移动，点「—」收成一条");
+    } catch (e) {
+      // 提示失败无所谓
+    }
+  }
+
+  // ------------------------------------------------------------ 扫描
+  function scanCurrentPage() {
+    const page = GD.scan.readPage();
+    if (!page.ok) {
+      state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
+      return null;
+    }
+
+    // 这一页的工单号签名：用来区分"真的翻页了"和"同一页被页面自己改了一下"。
+    // 后者很常见（分页器文字、行高、loading 占位都在变），重复识别只会让
+    // 「本页 8 条，新增 8」在两秒内闪成「本页 8 条，没有新单」，看着像出了 bug。
+    const sig = page.orders.map((o) => nz.normalizeOrderId(o.orderId)).filter(Boolean).join("|");
+    const sameAsLast = sig === state.lastPageIds;
+    state.lastPageIds = sig;
+
+    // 并进本轮集合：同一单重复出现、两页有重叠行，都只算一条
+    let added = 0;
+    for (const o of page.orders) {
+      const key = nz.normalizeOrderId(o.orderId);
+      if (!key) continue;
+      if (!state.session.has(key)) added++;
+      state.session.set(key, o);
+    }
+    if (!sameAsLast) state.rounds++;
+
+    // 又出现了新工单 → 说明页还没翻完，之前"已经翻完"的结论作废
+    if (added > 0) state.finalized = false;
+
+    const pg = page.pagination;
+    let pageText = `本页 ${page.orders.length} 条`;
+    if (added > 0) pageText += `，新增 ${added}`;
+    else if (sameAsLast) pageText += `，已看过`;   // 重复触发，别写成"没有新单"
+    else pageText += `，没有新单`;
+    if (pg) {
+      const bits = [];
+      if (pg.page && pg.pages) bits.push(`第${pg.page}/${pg.pages}页`);
+      else if (pg.pages) bits.push(`共${pg.pages}页`);
+      if (pg.total) bits.push(`共${pg.total}条`);
+      if (bits.length) pageText += ` · ${bits.join(" · ")}`;
+    }
+    state.ui.setPage(pageText, "");
+
+    state.ui.setSession({
+      count: state.session.size,
+      rounds: state.rounds,
+      finalized: state.finalized,
+      pages: pg && pg.pages,
+    });
+
+    return { page, added, sameAsLast };
+  }
+
+  // ------------------------------------------------------------ 列配对
+  /**
+   * 页面上的列 ↔ 台账的列。
+   *
+   * 这一步决定"比哪些列"，是整个通用化的关键：不再假设有电话/事项/负责人/状态，
+   * 而是两边能对上几列就比几列。配对结果必须显示出来——推断就可能推错，
+   * 用户得能一眼发现"它把金额配到单价上了"，然后把列改名或换个表头。
+   */
+  function buildPairs(pageInfo) {
+    if (!GD.columns || !state.ledger) return null;
+    const sysMeta = (pageInfo && pageInfo.columnMeta) || [];
+    const ledMeta = state.ledger.columnMeta || [];
+    if (!sysMeta.length || !ledMeta.length) return null;
+
+    const info = GD.columns.pairColumns(sysMeta, ledMeta, {
+      sysKeyCi: pageInfo.keyColumn,
+      ledKeyCi: state.ledger.keyColumn,
+    });
+    state.pairsInfo = info;
+    updateCompareLine(info);
+    return info;
+  }
+
+  function updateCompareLine(info) {
+    if (!state.ui) return;
+    if (!info) {
+      state.ui.setCompare("这一页没读出列信息", "empty");
+      return;
+    }
+    const n = info.pairs.length;
+    if (!n) {
+      state.ui.setCompare("两边没有能对上的列", "empty",
+        "只能判断哪条有、哪条没有，没法比内容");
+      return;
+    }
+    const brief = GD.columns.describePairs(info.pairs, 4);
+    const title = info.pairs
+      .map((p) => `${p.sysName} ↔ ${p.ledName}　（${p.how}）`)
+      .join("\n");
+    state.ui.setCompare(`比 ${n} 列：${brief}`, "", title);
+  }
+
+  // ------------------------------------------------------------ 核对
+  function runCheck(opts) {
+    const o = opts || {};
+    if (state.busy) return;
+    if (!state.ledger) {
+      toast("请先选择你的台账 Excel");
+      return;
+    }
+
+    state.busy = true;
+    state.ui.setBusy(true);
+
+    try {
+      const scanned = o.scanned || scanCurrentPage();
+      if (!scanned) {
+        state.busy = false;
+        state.ui.setBusy(false);
+        return;
+      }
+      const page = scanned.page;
+
+      state.watch = true; // 用过一次之后开始盯页面变化
+
+      const pairsInfo = buildPairs(page.info) || state.pairsInfo;
+      state.sysHeaders = (page.info.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name }));
+      const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
+        ledgerPath: state.ledger.name,
+        ledgerSheet: state.ledger.sheet,
+        deferMissingInSystem: !state.finalized,
+        columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
+        columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
+        systemHeaders: state.sysHeaders,
+        ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
+      });
+
+      // 把扫描阶段的提示（列没认全等）并进去
+      for (const w of page.info.warnings || []) {
+        if (!result.warnings.includes(w)) result.warnings.push(w);
+      }
+
+      state.result = result;
+      state.ui.renderResult(result, { finalized: state.finalized });
+      if (o.toast !== false) {
+        toast(`核对完成，发现 ${result.diffs.length} 处差异`);
+      }
+    } catch (err) {
+      console.error("[表格核对助手] 核对失败：", err);
+      toast((err && err.message) || "核对失败");
+    } finally {
+      state.busy = false;
+      state.ui.setBusy(false);
+    }
+  }
+
+  /** 用户点「都翻完了」：用累积全集重算，这次才真正判忘删 */
+  function finalizeSession() {
+    if (!state.ledger) {
+      toast("请先选择台账");
+      return;
+    }
+    if (state.session.size === 0) {
+      toast("还没识别到任何工单");
+      return;
+    }
+    state.finalized = true;
+    state.ui.setSession({
+      count: state.session.size,
+      rounds: state.rounds,
+      finalized: true,
+    });
+
+    const pairsInfo = state.pairsInfo;
+    const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
+      ledgerPath: state.ledger.name,
+      ledgerSheet: state.ledger.sheet,
+      deferMissingInSystem: false,
+      columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
+      columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
+      systemHeaders: state.sysHeaders || [],
+      ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
+    });
+    state.result = result;
+    state.ui.renderResult(result, { finalized: true });
+    toast(result.diffs.length ? `共 ${result.diffs.length} 处差异` : "全部对得上");
+  }
+
+  // ------------------------------------------------------------ 页面监听
+  function startWatching() {
+    if (state.observer) return;
+
+    const host = state.ui.host;
+    state.observer = new MutationObserver((records) => {
+      // 自己面板的 DOM 变化不算页面翻页，否则会自己触发自己
+      let external = false;
+      for (const r of records) {
+        const t = r.target;
+        if (t && (t === host || host.contains(t) || (t.getRootNode && t.getRootNode() === host.shadowRoot))) {
+          continue;
+        }
+        if (r.target && r.target.nodeType === 1 && r.target.closest && r.target.closest(".host")) continue;
+        external = true;
+        break;
+      }
+      if (!external) return;
+
+      clearTimeout(state.debounceTimer);
+      state.debounceTimer = setTimeout(() => {
+        if (!state.watch || state.busy || !state.ledger) return;
+        const scanned = scanCurrentPage();
+        if (!scanned) return;
+        // 同一页被重复触发（分页器文字、行高变化等），结论不会变，别再算一遍
+        if (scanned.sameAsLast && scanned.added === 0) return;
+        // 页面内容变了就重算，让用户在翻页时立刻看到新结果
+        runCheck({ toast: false, scanned });
+      }, MUTATION_DEBOUNCE_MS);
+    });
+
+    state.observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+
+  // ------------------------------------------------------------ 导出
+  function exportReport() {
+    if (!state.result || !state.result.diffs.length) {
+      toast("没有差异，不需要导出");
+      return;
+    }
+    try {
+      GD.report.download(state.result, {
+        ledgerName: state.ledger ? state.ledger.name : "",
+      });
+      toast("报告已开始下载");
+    } catch (err) {
+      console.error("[表格核对助手] 导出失败：", err);
+      toast("导出失败：" + ((err && err.message) || "未知错误"));
+    }
+  }
+
+  // ------------------------------------------------------------ 启动
+  function start() {
+    if (!state.ui) {
+      state.ui = GD.ui.create({
+        onPickLedger: pickLedger,
+        onRescan: () => runCheck(),
+        onRun: () => runCheck(),
+        onFinalize: finalizeSession,
+        onExport: exportReport,
+        onClose: () => {},
+        onMoved: (pos) => savePos(POS_KEY, pos),
+        onBallMoved: (pos) => savePos(BALL_KEY, pos),
+      });
+      restorePositions();
+      restoreLedger().then(() => {
+        // 先探一眼页面，让用户知道工具确实读到了东西
+        const page = GD.scan.readPage();
+        if (page.ok) {
+          state.ui.setPage(`本页 ${page.orders.length} 条（点「识别并核对」开始）`, "");
+        } else {
+          state.ui.setPage(page.info.warnings[0] || "这一页没找到工单表格", "empty");
+        }
+        startWatching();
+      });
+    }
+    state.ui.show();
+    maybeShowDragHint();
+  }
+
+  function toggle() {
+    if (!state.ui) {
+      start();
+      return;
+    }
+    state.ui.toggle();
+  }
+
+  global.__GONGDAN_ASSIST = {
+    start,
+    toggle,
+    _state: state,
+    _runCheck: runCheck,
+    _finalize: finalizeSession,
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);

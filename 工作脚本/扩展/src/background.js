@@ -13,6 +13,7 @@ const FILES = [
   "src/core/normalize.js",
   "src/core/xlsx.js",
   "src/core/ledger.js",
+  "src/core/columns.js",
   "src/core/reconcile.js",
   "src/core/report.js",
   "src/page/scan.js",
@@ -73,7 +74,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     });
   } catch (err) {
     // 常见原因：页面处于内网隔离区、被企业策略限制、或标签页刚被关掉
-    console.warn("[工单核对助手] 注入失败：", err && err.message);
+    console.warn("[表格核对助手] 注入失败：", err && err.message);
     await flashBadge(tabId, "!");
   }
 });

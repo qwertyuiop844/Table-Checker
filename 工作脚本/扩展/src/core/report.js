@@ -302,8 +302,16 @@
     const o = opts || {};
     const sheets = [];
 
+    // 报告里的列跟着"用户那张表"走，不写死 工单号/电话/事项。
+    // 没有表头信息（老路径）时才退回固定列。
+    const sysHead = (result.systemHeaders || []).filter((c) => c && c.name);
+    const ledHead = (result.ledgerHeaders || []).filter((c) => c && c.name);
+    const nameOf = (c) => c.name || `第${(c.ci || 0) + 1}列`;
+    const cellsOf = (row, cols) => cols.map((c) => (row && row.cells && row.cells[c.ci]) || "");
+    const widthsOf = (cols, last) => cols.map(() => 16).concat([last || 46]);
+
     const sum = [];
-    sum.push(["工单核对报告"]);
+    sum.push(["表格核对报告"]);
     sum.push([]);
     sum.push(["生成时间", result.generatedAt || ""]);
     sum.push(["台账文件", o.ledgerName || result.ledgerPath || ""]);
@@ -322,6 +330,9 @@
     }
     sum.push(["　忘标注（该改台账）", `${s.fieldMismatch} 条`]);
     sum.push(["　存疑（需人工确认）", `${s.ambiguous} 条`]);
+    if (result.columnPairs && result.columnPairs.length) {
+      sum.push(["　参与比对的列", `${result.columnPairs.length} 列`]);
+    }
     if (result.warnings && result.warnings.length) {
       sum.push([]);
       sum.push(["提示", ""]);
@@ -331,36 +342,59 @@
 
     const miss = result.diffs.filter((d) => d.kind === "missing_in_ledger");
     if (miss.length) {
-      const rows = [["工单号", "电话", "诉求内容", "负责人", "系统状态", "处理建议"]];
-      for (const d of miss) {
-        const so = d.systemOrder || {};
-        rows.push([d.orderId, so.phone || "", so.subject || "", so.owner || "", so.status || "", d.suggestion]);
+      let rows;
+      let widths;
+      if (sysHead.length) {
+        // 页面上有什么列就导什么列——用户照着这一行往台账里补
+        rows = [sysHead.map(nameOf).concat(["处理建议"])];
+        for (const d of miss) rows.push(cellsOf(d.systemOrder, sysHead).concat([d.suggestion]));
+        widths = widthsOf(sysHead, 48);
+      } else {
+        rows = [["编号", "电话", "内容", "负责人", "状态", "处理建议"]];
+        for (const d of miss) {
+          const so = d.systemOrder || {};
+          rows.push([d.orderId, so.phone || "", so.subject || "", so.owner || "", so.status || "", d.suggestion]);
+        }
+        widths = [18, 15, 42, 12, 12, 52];
       }
-      sheets.push({ name: "漏录-该补录", rows, widths: [18, 15, 42, 12, 12, 52] });
+      sheets.push({ name: "漏录-该补录", rows, widths });
     }
 
     const del = result.diffs.filter((d) => d.kind === "missing_in_system");
     if (del.length) {
-      const rows = [["台账行号", "工单号", "电话", "诉求内容", "负责人", "台账状态", "处理建议"]];
-      for (const d of del) {
-        const lo = d.ledgerOrder || {};
-        rows.push([
-          lo.rowIndex || "", d.orderId, lo.phone || "", lo.subject || "",
-          lo.owner || "", lo.status || "", d.suggestion,
-        ]);
+      let rows;
+      let widths;
+      if (ledHead.length) {
+        rows = [["台账行号"].concat(ledHead.map(nameOf), ["处理建议"])];
+        for (const d of del) {
+          const lo = d.ledgerOrder || {};
+          rows.push([lo.rowIndex || ""].concat(cellsOf(lo, ledHead), [d.suggestion]));
+        }
+        widths = widthsOf(ledHead, 48);
+        widths[0] = 10;
+      } else {
+        rows = [["台账行号", "编号", "电话", "内容", "负责人", "状态", "处理建议"]];
+        for (const d of del) {
+          const lo = d.ledgerOrder || {};
+          rows.push([
+            lo.rowIndex || "", d.orderId, lo.phone || "", lo.subject || "",
+            lo.owner || "", lo.status || "", d.suggestion,
+          ]);
+        }
+        widths = [10, 18, 15, 42, 12, 12, 52];
       }
-      sheets.push({ name: "忘删-该删除", rows, widths: [10, 18, 15, 42, 12, 12, 52] });
+      sheets.push({ name: "忘删-该删除", rows, widths });
     }
 
     const mark = result.diffs.filter((d) => d.kind === "field_mismatch");
     if (mark.length) {
-      const rows = [["台账行号", "工单号", "不一致的字段", "系统里的值", "台账里的值", "处理建议"]];
+      const rows = [["台账行号", "编号", "不一致的列", "系统里的值", "台账里的值", "处理建议"]];
       const FIELD_CN = { status: "状态", owner: "负责人", phone: "电话", subject: "事项" };
       for (const d of mark) {
         const lo = d.ledgerOrder || {};
         const f = (d.fields && d.fields[0]) || {};
         rows.push([
-          lo.rowIndex || "", d.orderId, FIELD_CN[f.name] || f.name || "",
+          lo.rowIndex || "", d.orderId, f.header || FIELD_CN[f.name] || f.name || "",
           f.systemValue || "", f.ledgerValue || "", d.suggestion,
         ]);
       }
@@ -375,11 +409,42 @@
     }
 
     if (result.systemOrders && result.systemOrders.length) {
-      const rows = [["工单号", "电话", "诉求内容", "负责人", "状态"]];
-      for (const x of result.systemOrders) {
-        rows.push([x.orderId, x.phone || "", x.subject || "", x.owner || "", x.status || ""]);
+      let rows;
+      let widths;
+      if (sysHead.length) {
+        rows = [sysHead.map(nameOf)];
+        for (const x of result.systemOrders) rows.push(cellsOf(x, sysHead));
+        widths = sysHead.map(() => 16);
+      } else {
+        rows = [["编号", "电话", "内容", "负责人", "状态"]];
+        for (const x of result.systemOrders) {
+          rows.push([x.orderId, x.phone || "", x.subject || "", x.owner || "", x.status || ""]);
+        }
+        widths = [18, 15, 42, 12, 12];
       }
-      sheets.push({ name: "系统识别明细", rows, widths: [18, 15, 42, 12, 12] });
+      sheets.push({ name: "系统识别明细", rows, widths });
+    }
+
+    // 比对了哪几列、按什么配的：用户想复核工具的判断时看这张
+    if (result.columnPairs && result.columnPairs.length) {
+      const HOW = {
+        同义列名: "列名同义",
+        表头相同: "表头一字不差",
+        表头相近: "表头相近",
+        按内容推断: "列名不同、内容重叠",
+      };
+      const TYPE = {
+        number: "数字", date: "日期", phone: "电话", code: "编码",
+        short: "短文本", long: "长文本", empty: "空",
+      };
+      const rows = [["页面上的列", "台账里的列", "按什么配上的", "值类型"]];
+      for (const p of result.columnPairs) {
+        rows.push([p.sysName || "", p.ledName || "", HOW[p.how] || p.how || "", TYPE[p.type] || p.type || ""]);
+      }
+      const info = result.columnInfo || {};
+      for (const c of info.sysOnly || []) rows.push([c.name || "", "（台账没有这一列）", "没配上，未比对", ""]);
+      for (const c of info.ledOnly || []) rows.push(["（页面没有这一列）", c.name || "", "没配上，未比对", ""]);
+      sheets.push({ name: "比对了哪些列", rows, widths: [24, 24, 22, 12] });
     }
 
     return sheets;

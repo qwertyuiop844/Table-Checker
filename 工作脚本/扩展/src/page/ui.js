@@ -251,7 +251,7 @@
 
     // ---------- 悬浮球 ----------
     const ball = el("div", "ball");
-    ball.title = "工单核对助手：点一下展开/收起面板";
+    ball.title = "表格核对助手：点一下展开/收起面板";
     const mark = el("div", "mark", "核对");
     const badge = el("div", "badge", "0");
     ball.append(mark, badge);
@@ -265,7 +265,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "工单核对助手"), el("div", "ver", "v0.1"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.2"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -281,6 +281,11 @@
     const btnRescan = el("button", "mini-btn", "重新识别");
     rowPage.append(el("div", "k", "本页"), lblPage, btnRescan);
 
+    // 比对列行：告诉用户"这次到底比了哪几列"，配错了能看出
+    const rowCmp = el("div", "row");
+    const lblCmp = el("div", "v empty", "待识别");
+    rowCmp.append(el("div", "k", "比对"), lblCmp);
+
     // 会话条
     const session = el("div", "session");
     const lblSession = el("div", "txt", "");
@@ -294,7 +299,7 @@
     const results = el("div", "results");
     results.innerHTML = EMPTY_GUIDE;
 
-    body.append(rowLedger, rowPage, session, btnRun, results);
+    body.append(rowLedger, rowPage, rowCmp, session, btnRun, results);
 
     // 底部
     const ft = el("div", "ft");
@@ -502,6 +507,16 @@
       setPage(text, tone) {
         lblPage.textContent = text;
         lblPage.classList.toggle("empty", !text || tone === "empty");
+      },
+
+      /**
+       * 比对列说明。title 里放完整的"台账列 ↔ 系统列（按什么配的）"，
+       * 鼠标悬停能看全，免得推错了用户还不知道它比了什么。
+       */
+      setCompare(text, tone, title) {
+        lblCmp.textContent = text || "";
+        lblCmp.classList.toggle("empty", !text || tone === "empty");
+        lblCmp.title = title || text || "";
       },
 
       setBusy(busy) {

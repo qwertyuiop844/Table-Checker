@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>仓储管理系统 - 物料库存</title>
+<style>
+  body { font-family: "Microsoft YaHei", Arial, sans-serif; background: #f2f4f7; margin: 0; padding: 18px; color: #1f2329; }
+  .wrap { max-width: 1080px; margin: 0 auto; background: #fff; border-radius: 10px; padding: 18px 20px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .sub { color: #8a9099; font-size: 12px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid #e5e8ef; padding: 8px 10px; text-align: left; }
+  th { background: #f7f9fc; font-weight: 600; color: #4a5260; }
+  tbody tr:nth-child(even) { background: #fafbfd; }
+  .foot { margin-top: 12px; color: #8a9099; font-size: 12px; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>物料库存台账</h1>
+  <div class="sub">仓库：中心库 · 数据更新时间 2026-11-28 15:40</div>
+
+  <table id="grid">
+    <thead>
+      <tr>
+        <th>物料编号</th>
+        <th>物料名称</th>
+        <th>规格</th>
+        <th>库存数量</th>
+        <th>单价</th>
+        <th>存放位置</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>M2026001</td><td>打印纸</td><td>A4 70g</td><td>120</td><td>23.50</td><td>一号库 A 区</td></tr>
+      <tr><td>M2026002</td><td>硒鼓</td><td>CF280A</td><td>18</td><td>268.00</td><td>二号库 B 区</td></tr>
+      <tr><td>M2026003</td><td>订书机</td><td>12号</td><td>15</td><td>12.00</td><td>一号库 C 区</td></tr>
+      <tr><td>M2026004</td><td>文件柜</td><td>四层铁皮</td><td>3</td><td>860.00</td><td>三号库</td></tr>
+      <tr><td>M2026005</td><td>白板笔</td><td>黑色</td><td>60</td><td>3.50</td><td>二号库 A 区</td></tr>
+    </tbody>
+  </table>
+
+  <div class="foot"><span>共 5 条</span><span>每页 20 条</span></div>
+</div>
+</body>
+</html>

@@ -283,6 +283,7 @@ class App:
   src/core/normalize.js   ←→ app/core/normalize.py      逐项对照 76 项
   src/core/xlsx.js        零依赖 xlsx 解析（ZIP 目录 + DecompressionStream）
   src/core/ledger.js      ←→ app/io/ledger.py           }
+  src/core/columns.js     列配对 + 逐列判等（桌面版无对应，扩展独有）
   src/core/reconcile.js   ←→ app/core/reconcile.py      } 逐项对照 34 项
   src/core/report.js      ←→ app/core/report.py         5 个 sheet，openpyxl 校验
   src/page/scan.js        在 DOM 里找工单表格（表头关键词 + 列形态 + 分页信息）
@@ -296,6 +297,32 @@ class App:
 - 三类差异 + 存疑 + 待确认的定义不变；
 - `deferMissingInSystem`：未点「都翻完了」只计数不下结论；
 - 工单号匹配只允许"归一化后相等"或"OCR 形近字符差异"，`why === "id_weak"` 永不配对。
+
+### 列配对层（`columns.js`，扩展独有）
+
+桌面版（OCR）比的是固定四类字段，因为 OCR 出来的只有这些语义能可靠对齐；
+扩展读的是 DOM，拿到的是**整行原始单元格**，所以可以比任意列。
+
+```
+parseRows()          每行多带一个 cells: string[]（整行原值，下标与表头对齐）
+        ↓
+columnMeta(rows,h)   每列算出：表头名 / 语义角色 / 值类型 / 填充率 / 唯一率 / 样本值
+        ↓
+pairColumns(系统列, 台账列)
+  1 同义列名（两边都认出 phone/status/owner/subject）
+  2 表头去掉括号备注后一字不差
+  3 表头相似 ≥0.78 且值类型一致
+  4 列名不像但值重叠 ≥50%（phone/number/date/short/code，长文本不猜）
+  配不上 → sysOnly / ledOnly，只提示"没比"
+        ↓
+compareValues(a, b, type)  数字/日期归一化；电话/编码严格；短文本 0.9；长文本 0.5
+```
+
+**角色只在两边都认出且同类时才启用**（走老的语义规则：状态按等价、负责人容错 0.6、电话严格）。
+只有一边认得出时一律走通用逐列比——否则会去读对侧不存在的字段，差异被静默吞掉（E37 的坑）。
+
+**兼容策略**：`reconcile()` 不传 `columnPairs` 时完全走老的四类字段逻辑。
+桌面版与一致性测试都走这条，所以通用化没有改动它们的行为（`generic_parity_test.js` 专门守这一点）。
 
 ### 扩展特有的两点
 
@@ -312,6 +339,9 @@ class App:
 | `node _dev/parity_test.js` | normalize 76 项与 Python 一致 |
 | `node _dev/reconcile_test.js` | 核对结果 34 项与 Python 一致 |
 | `node _dev/near_id_test.js` | 工单号边界（只差一位数字不匹配） |
+| `node _dev/columns_test.js` | 列配对与判等（表头/类型/值/配对，42 项） |
+| `node _dev/generic_parity_test.js` | 通用模式 vs 老模式，12345 数据逐条等价 |
+| `node _dev/e2e_inventory.js 9223` | 真实 Edge：任意表格（库存表）全流程 |
 | `node _dev/xlsx_test.js` / `report_test.js` | 解析 105 格 / 报告 5 sheet |
 | `node _dev/e2e.js 9223` | 真实 Edge 全流程（需本地测试页 + 调试端口） |
 | `node _dev/panel_test.js 9223` | 面板不挡按钮：hit-test + 拖动 + 收起 + 位置记忆 |

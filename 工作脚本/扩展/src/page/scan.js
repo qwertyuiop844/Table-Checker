@@ -144,21 +144,25 @@
   }
 
   /**
-   * 给候选表格打分：表头命中多少个列名 > 有没有工单号列 > 行数。
-   * 这比"行数最多的就是工单表"可靠得多——页面上最长的往往是菜单。
+   * 给候选表格打分：表头命中多少个语义列名 > 有没有对齐键 > 行数。
+   *
+   * 注意 6 分那一项：换成陌生表头时，一个语义列名都认不出来，
+   * 但只要能定出一行表头、还能找到唯一值列，这张表就值得给用户试。
+   * 没有这一项，陌生表格会在"打分"这一关就被刷掉，用户看到的是"没找到表格"。
    */
   function scoreRows(rows) {
     const head = ledgerCore.detectHeaderRow(rows, Math.min(rows.length, 6));
     let score = 0;
     if (head.headerIndex >= 0) {
-      score += Object.keys(head.columns).length * 12;
-      if (head.columns.order_id !== undefined) score += 30;
+      score += 6;
+      score += Object.keys(head.columns || {}).length * 12;
+      if (head.keyColumn >= 0) score += 12;
     }
     score += Math.min(rows.length, 40) * 0.5;
     return score;
   }
 
-  /** 选最像工单表的那一个；分数太低则视为没找到 */
+  /** 选最像数据表的那一个；分数太低则视为没找到 */
   function pickBest(candidates) {
     let best = null;
     let bestScore = 0;
@@ -169,7 +173,6 @@
         bestScore = s;
       }
     }
-    // 至少要认出一个列名，否则不猜
     return bestScore >= 12 ? { cand: best, score: bestScore } : null;
   }
 
@@ -244,6 +247,12 @@
     const parsed = ledgerCore.parseRows(picked.cand.rows, { source: "system", scanLimit: 5 });
     const warnings = parsed.warnings.slice();
 
+    // 每列的名字 / 值类型 / 样本值：后面要靠它跟台账的列配对
+    const columnMeta =
+      parsed.headerIndex >= 0 && GD.columns
+        ? GD.columns.columnMeta(picked.cand.rows, parsed.headerIndex)
+        : [];
+
     if (!parsed.orders.length) {
       warnings.push(
         "表格认出来了，但一行数据都没解析出来。可能是表头和数据的列对不上，或者用来对齐的那一列是空的。"
@@ -261,6 +270,9 @@
         columns: parsed.columns,
         headerIndex: parsed.headerIndex,
         headerTexts: parsed.headerTexts,
+        keyColumn: parsed.keyColumn,
+        keyColumnName: parsed.keyColumnName,
+        columnMeta,
         warnings,
       },
     };

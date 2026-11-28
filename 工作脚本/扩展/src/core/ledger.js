@@ -335,14 +335,6 @@
       return Object.assign({ orders }, base);
     }
 
-    // 没有的列就不比，但要告诉用户"为什么这几项没检查"
-    const missing = FIELDS.filter((f) => f !== "order_id" && columns[f] === undefined);
-    if (missing.length) {
-      warnings.push(
-        "这份表里没有「" + missing.map((m) => CN[m] || m).join("」「") + "」这类列，这几项不参与比对"
-      );
-    }
-
     const seen = {};
     for (let r = headerIdx + 1; r < rows.length; r++) {
       const row = rows[r] || [];
@@ -373,6 +365,9 @@
         subject: pick("subject"),
         owner: pick("owner"),
         status: pick("status"),
+        // 整行原样留着：通用比对不认字段名，只认"这一列的值"。
+        // cells 的下标与表头一一对应，配合 columns.pairColumns 就能比任意列。
+        cells: (row || []).map((c) => String(c == null ? "" : c).trim()),
         raw: {
           order_id: pick("order_id"),
           phone: pick("phone"),

@@ -73,78 +73,160 @@
 
   const val = (o, name) => String((o && o[name]) || "").trim();
 
+  /** 单元格取值：优先按列下标（通用比对用），退回字段名（老数据用） */
+  const cellAt = (o, ci) => {
+    if (!o || ci == null || ci < 0) return "";
+    const arr = o.cells;
+    if (!arr || ci >= arr.length) return "";
+    return String(arr[ci] == null ? "" : arr[ci]).trim();
+  };
+
+  const clip = (s, n) => {
+    const t = String(s == null ? "" : s).trim();
+    const lim = n || 26;
+    return t.length > lim ? t.slice(0, lim) + "…" : t;
+  };
+
   /**
-   * 比较一条匹配上的工单。
-   * @returns {{deltas: Array, unreadable: string[]}}
+   * 一条记录的一句话摘要（用于"漏录/忘删"的卡片文字）。
+   * 有事项就写事项；换一张表没有"事项"这种列，就用这一行里第一段像内容的文字。
    */
-  function comparePair(sysO, ledO, cfg) {
-    const c = cfgSection(cfg);
-    const eq = statusEq(c);
-    const fields = c.compare_fields || ["status", "owner", "subject", "phone"];
+  function brief(o, n) {
+    if (!o) return "";
+    const lim = n || 22;
+    const subj = String(o.subject || "").trim();
+    if (subj) return subj.slice(0, lim);
+    const cells = o.cells || [];
+    for (const c of cells) {
+      const t = String(c == null ? "" : c).trim();
+      if (t.length >= 2) return t.slice(0, lim);
+    }
+    return "";
+  }
 
-    const deltas = [];
-    const unreadable = [];
+  /** 按语义角色比较一个字段（老规则：状态按等价、负责人松一点、电话严格） */
+  function compareRole(sysO, ledO, f, eq) {
+    const sv = val(sysO, f);
+    const lv = val(ledO, f);
 
-    for (const f of fields) {
-      const sv = val(sysO, f);
-      const lv = val(ledO, f);
+    // 规则A：屏幕侧空 → 没认出来，不算差异
+    if (!sv) return { delta: null, unreadable: Boolean(lv) };
 
-      // 规则A：屏幕侧空 → 没认出来，不算差异
-      if (!sv) {
-        if (lv) unreadable.push(f);
-        continue;
-      }
-
-      if (f === "status") {
-        if (!lv) {
-          deltas.push({ name: "status", systemValue: sv, ledgerValue: "", similarity: 0 });
-          continue;
-        }
-        if (nz.statusEquivalent(sv, lv, eq)) continue;
-        deltas.push({
+    if (f === "status") {
+      if (!lv) return { delta: { name: "status", systemValue: sv, ledgerValue: "", similarity: 0 }, unreadable: false };
+      if (nz.statusEquivalent(sv, lv, eq)) return { delta: null, unreadable: false };
+      return {
+        delta: {
           name: "status",
           systemValue: sv,
           ledgerValue: lv,
           similarity: nz.similarity(nz.canonicalStatus(sv, eq), nz.canonicalStatus(lv, eq)),
-        });
-      } else if (f === "owner") {
-        if (!lv) {
-          deltas.push({ name: "owner", systemValue: sv, ledgerValue: "", similarity: 0 });
-          continue;
-        }
-        const a = nz.normalizeOwner(sv);
-        const b = nz.normalizeOwner(lv);
-        if (a === b) continue;
-        const sim = nz.similarity(a, b);
-        // 人名短，识别又常错一字（赵春梅/赵香梅）。低于 0.6 才算真不一致。
-        if (sim < 0.6) {
-          deltas.push({ name: "owner", systemValue: sv, ledgerValue: lv, similarity: sim });
-        }
-      } else if (f === "phone") {
-        const pp = nz.normalizePhone(sv);
-        const lp = nz.normalizePhone(lv);
-        if (pp.length < 7 || lp.length < 7) {
-          unreadable.push(f); // 位数不全，多半是识别残片
-          continue;
-        }
-        if (pp !== lp) {
-          deltas.push({
-            name: "phone",
-            systemValue: sv,
-            ledgerValue: lv,
-            similarity: nz.similarity(pp, lp),
-          });
-        }
-      } else if (f === "subject") {
-        if (!lv) continue;
-        const sim = nz.similarity(sv, lv);
-        // 事项文本最长、噪声最大，只有"明显不是一回事"才报
-        if (sim < 0.35) {
-          deltas.push({ name: "subject", systemValue: sv, ledgerValue: lv, similarity: sim });
-        }
-      }
+        },
+        unreadable: false,
+      };
     }
 
+    if (f === "owner") {
+      if (!lv) return { delta: { name: "owner", systemValue: sv, ledgerValue: "", similarity: 0 }, unreadable: false };
+      const a = nz.normalizeOwner(sv);
+      const b = nz.normalizeOwner(lv);
+      if (a === b) return { delta: null, unreadable: false };
+      const sim = nz.similarity(a, b);
+      // 人名短，识别又常错一字（赵春梅/赵香梅）。低于 0.6 才算真不一致。
+      if (sim >= 0.6) return { delta: null, unreadable: false };
+      return { delta: { name: "owner", systemValue: sv, ledgerValue: lv, similarity: sim }, unreadable: false };
+    }
+
+    if (f === "phone") {
+      const pp = nz.normalizePhone(sv);
+      const lp = nz.normalizePhone(lv);
+      if (pp.length < 7 || lp.length < 7) return { delta: null, unreadable: true }; // 位数不全，多半是识别残片
+      if (pp === lp) return { delta: null, unreadable: false };
+      return {
+        delta: { name: "phone", systemValue: sv, ledgerValue: lv, similarity: nz.similarity(pp, lp) },
+        unreadable: false,
+      };
+    }
+
+    if (f === "subject") {
+      if (!lv) return { delta: null, unreadable: false };
+      const sim = nz.similarity(sv, lv);
+      // 事项文本最长、噪声最大，只有"明显不是一回事"才报
+      if (sim >= 0.35) return { delta: null, unreadable: false };
+      return { delta: { name: "subject", systemValue: sv, ledgerValue: lv, similarity: sim }, unreadable: false };
+    }
+
+    return { delta: null, unreadable: false };
+  }
+
+  /**
+   * 比较一条配对上的记录。
+   *
+   * 两种模式：
+   *   传入 columnPairs → 按"系统第几列 ↔ 台账第几列"逐列比，比哪些列由列配对结果决定；
+   *   不传 → 沿用老的四类字段（桌面版/一致性测试走这条，行为一点不变）。
+   *
+   * @returns {{deltas: Array, unreadable: string[]}}
+   */
+  function comparePair(sysO, ledO, cfg, pairs) {
+    const c = cfgSection(cfg);
+    const eq = statusEq(c);
+    const deltas = [];
+    const unreadable = [];
+
+    if (pairs && pairs.length) {
+      const cols = GD.columns;
+      for (const p of pairs) {
+        if (p.role) {
+          const r = compareRole(sysO, ledO, p.role, eq);
+          if (r.delta) deltas.push(Object.assign({ header: p.sysName }, r.delta));
+          if (r.unreadable) unreadable.push(p.sysName);
+          continue;
+        }
+
+        const sv = cellAt(sysO, p.sysCi);
+        const lv = cellAt(ledO, p.ledCi);
+
+        // 规则A 同样适用于任意列：屏幕侧空 → 没认出来，不报差异
+        if (!sv) {
+          if (lv) unreadable.push(p.sysName);
+          continue;
+        }
+        if (!lv) {
+          deltas.push({
+            name: "custom",
+            header: p.sysName,
+            type: p.type,
+            how: "one_empty",
+            systemValue: sv,
+            ledgerValue: "",
+            similarity: 0,
+          });
+          continue;
+        }
+
+        const r = cols.compareValues(sv, lv, p.type);
+        if (!r.equal) {
+          deltas.push({
+            name: "custom",
+            header: p.sysName,
+            type: p.type,
+            how: r.how,
+            systemValue: sv,
+            ledgerValue: lv,
+            similarity: r.sim,
+          });
+        }
+      }
+      return { deltas, unreadable };
+    }
+
+    const fields = c.compare_fields || ["status", "owner", "subject", "phone"];
+    for (const f of fields) {
+      const r = compareRole(sysO, ledO, f, eq);
+      if (r.delta) deltas.push(r.delta);
+      if (r.unreadable) unreadable.push(f);
+    }
     return { deltas, unreadable };
   }
 
@@ -188,6 +270,8 @@
     const ambLo = Number((cfg.ambiguous_zone || [0.6, 0.85])[0]);
     const ambHi = Number((cfg.ambiguous_zone || [0.6, 0.85])[1]);
     const defer = Boolean(o.deferMissingInSystem);
+    // 列配对：传了就是"通用模式"，比哪些列由配对结果决定；不传走老的四类字段
+    const pairs = Array.isArray(o.columnPairs) ? o.columnPairs : null;
 
     const sysList = (systemOrders || []).filter((x) => String(x.orderId || "").trim());
     const ledList = (ledgerOrders || []).filter((x) => String(x.orderId || "").trim());
@@ -294,7 +378,7 @@
     for (const pair of matched) {
       const s = pair.system;
       const l = pair.ledger;
-      const { deltas, unreadable } = comparePair(s, l, cfg);
+      const { deltas, unreadable } = comparePair(s, l, cfg, pairs);
       if (unreadable.length) unreadableTotal++;
       if (!deltas.length) {
         cleanPairs++;
@@ -314,9 +398,14 @@
         } else if (d.name === "phone") {
           msg = `电话号码不一致：系统为「${d.systemValue}」，台账「${d.ledgerValue}」`;
           sug = `请核对台账${ledRow}的电话是否录错`;
-        } else {
+        } else if (d.name === "subject") {
           msg = `事项内容差异较大：系统为「${d.systemValue.slice(0, 24)}」，台账「${d.ledgerValue.slice(0, 24)}」`;
           sug = `请核对台账${ledRow}的事项是否录错`;
+        } else {
+          // 通用列：用两边真实表头说话，不再套"工单/事项"这类行业词
+          const header = d.header || "该列";
+          msg = `「${header}」不一致：系统「${clip(d.systemValue, 24)}」，台账「${clip(d.ledgerValue, 24) || "空"}」`;
+          sug = `请核对台账${ledRow}的「${header}」（系统里写的是「${clip(d.systemValue, 24)}」）`;
         }
 
         // 置信度 = "这条差异有多可能是真的"。
@@ -325,7 +414,14 @@
         if (d.name === "status") conf = 0.95;
         else if (d.name === "phone") conf = 0.9;
         else if (d.name === "owner") conf = d.similarity < 0.45 ? 0.55 : 0.78;
-        else conf = 0.5;
+        else if (d.name === "subject") conf = 0.5;
+        else {
+          // 数字、日期、编码这类差一个字符就是差，可信度高；
+          // 短文本次之；长文本（说明、备注）最不可靠
+          if (d.type === "number" || d.type === "date" || d.type === "phone" || d.type === "code") conf = 0.93;
+          else if (d.type === "short") conf = 0.72;
+          else conf = 0.5;
+        }
 
         diffs.push({
           kind: DIFF_FIELD_MISMATCH,
@@ -350,7 +446,7 @@
       diffs.push({
         kind: DIFF_MISSING_IN_LEDGER,
         orderId: s.orderId,
-        message: `系统里有、台账里没有：${s.subject.slice(0, 22) || "（无事项文本）"}`,
+        message: `系统里有、台账里没有：${brief(s, 22) || "（无内容摘要）"}`,
         systemOrder: s,
         confidence: s.confidence,
         suggestion: sug,
@@ -377,10 +473,10 @@
         let msg;
         let sug;
         if (done) {
-          msg = `台账第${l.rowIndex}行已经标了「${l.status}」，但这行还留在台账里：${l.subject.slice(0, 16) || "（无事项文本）"}`;
+          msg = `台账第${l.rowIndex}行已经标了「${l.status}」，但这行还留在台账里：${brief(l, 16) || "（无内容摘要）"}`;
           sug = `已经办结，直接从台账删掉第${l.rowIndex}行`;
         } else {
-          msg = `台账第${l.rowIndex}行、系统里没有：${l.subject.slice(0, 18) || "（无事项文本）"}`;
+          msg = `台账第${l.rowIndex}行、系统里没有：${brief(l, 18) || "（无内容摘要）"}`;
           sug = "已办结就从台账删掉这行；系统有多页就先翻页再核对";
         }
         if (hint) {
@@ -410,21 +506,47 @@
       ambiguous: count(DIFF_AMBIGUOUS),
       elapsedMs: Date.now() - t0,
       fieldCoverage: matched.length ? cleanPairs / matched.length : 0,
+      comparedColumns: pairs ? pairs.length : 0,
     };
+
+    // ---- 列配对的说明（通用模式才有）----
+    const columnInfo = o.columnInfo || null;
+    if (pairs) {
+      if (!pairs.length) {
+        warnings.push(
+          "这份台账和页面上的表没有一列能对上，只能判断「哪条有、哪条没有」，没法比内容。请确认选的是同一张业务表。"
+        );
+      }
+      if (columnInfo) {
+        const only = (arr) => (arr || []).map((c) => c.name).filter(Boolean);
+        const sOnly = only(columnInfo.sysOnly);
+        const lOnly = only(columnInfo.ledOnly);
+        if (sOnly.length) {
+          warnings.push(
+            `系统页面上这些列台账里没有，没比：${sOnly.slice(0, 6).join("、")}${sOnly.length > 6 ? " 等" : ""}`
+          );
+        }
+        if (lOnly.length) {
+          warnings.push(
+            `台账里这些列页面上没有，没比：${lOnly.slice(0, 6).join("、")}${lOnly.length > 6 ? " 等" : ""}`
+          );
+        }
+      }
+    }
 
     // ---- 帮用户识破"只看到一页"这类常见误判 ----
     if (ledList.length && stats.missingInSystem > Math.max(3, ledList.length * 0.4)) {
       warnings.push(
-        `有 ${stats.missingInSystem} 条台账工单在系统里找不到，数量偏多。如果系统列表还有下一页，请先翻页并重新识别——否则这些会被当成「忘删」。`
+        `有 ${stats.missingInSystem} 条台账记录在系统里找不到，数量偏多。如果系统列表还有下一页，请先翻页并重新识别——否则这些会被当成「忘删」。`
       );
     }
     if (unreadableTotal) {
       warnings.push(
-        `${unreadableTotal} 条工单有字段没能识别（不影响漏录/忘删判断）。若需比对状态，可以把台账里对应的列补全。`
+        `${unreadableTotal} 条记录有字段没读到（不影响「该补/该删」的判断）。若要比对这几列，请把台账里对应的单元格补全。`
       );
     }
     if (!sysList.length) {
-      warnings.push("当前页面上没有识别到任何工单——请确认工具识别的是工单列表那一块");
+      warnings.push("当前页面上没有识别到任何数据行——请确认工具识别的是列表那一块");
     }
 
     diffs.sort((a, b) => {
@@ -444,6 +566,10 @@
       ledgerOrders: ledList,
       ledgerPath: o.ledgerPath || "",
       ledgerSheet: o.ledgerSheet || "",
+      columnPairs: pairs || [],
+      columnInfo: columnInfo || null,
+      systemHeaders: o.systemHeaders || [],
+      ledgerHeaders: o.ledgerHeaders || [],
       generatedAt:
         `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
         `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,

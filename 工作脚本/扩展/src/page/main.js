@@ -34,6 +34,8 @@
     finalized: false,
     lastPageIds: "",
     result: null,
+    pairsInfo: null,     // 当前页与台账的列配对结果
+    sysHeaders: [],      // 页面上这一张表的表头（导出报告时按它出列）
     busy: false,
     userPicked: false,   // 用户手动选过台账之后，就不再让「恢复上次」插一脚
     watch: false,        // 用户用过一次之后才开始监听页面变化
@@ -100,12 +102,17 @@
       );
     }
 
+    // 每列的名字/类型/样本值：跟页面上的列配对时要用
+    const columnMeta = GD.columns ? GD.columns.columnMeta(sheet.rows, parsed.headerIndex) : [];
+
     state.ledger = {
       name,
       orders: parsed.orders,
       sheet: sheet.name,
       headerIndex: parsed.headerIndex,
+      keyColumn: parsed.keyColumn,
       keyColumnName: parsed.keyColumnName || "",
+      columnMeta,
       warnings: parsed.warnings,
     };
 
@@ -119,6 +126,15 @@
     state.ui.setSession({ count: 0 });
     state.ui.renderResult(null);
     state.ui.setPage("尚未识别", "empty");
+    state.ui.setCompare("待识别", "empty");
+
+    // 顺手先跟当前页配一次列，让用户马上看到"它打算比哪几列"
+    try {
+      const probe = GD.scan.readPage();
+      if (probe.ok) buildPairs(probe.info);
+    } catch (e) {
+      // 配对只是预告，失败不影响稍后的核对
+    }
 
     if (parsed.warnings.length) {
       state.ui.toast(parsed.warnings[0]);
@@ -155,7 +171,7 @@
           });
         } catch (e) {
           // 文件太大可能超配额，不影响本次使用
-          console.warn("[工单核对助手] 台账未能记住：", e && e.message);
+          console.warn("[表格核对助手] 台账未能记住：", e && e.message);
         }
       } catch (err) {
         state.ui.setPage("台账读取失败", "empty");
@@ -177,7 +193,7 @@
       await loadLedgerBuffer(base64ToAb(saved.data), saved.name, { fromRestore: true });
       state.ui.toast(`已自动载入上次的台账：${saved.name}`);
     } catch (e) {
-      console.warn("[工单核对助手] 恢复台账失败：", e && e.message);
+      console.warn("[表格核对助手] 恢复台账失败：", e && e.message);
     }
   }
 
@@ -199,7 +215,7 @@
       if (got && got[POS_KEY]) state.ui.setPosition(got[POS_KEY]);
       if (got && got[BALL_KEY]) state.ui.setBallPosition(got[BALL_KEY]);
     } catch (e) {
-      console.warn("[工单核对助手] 恢复面板位置失败：", e && e.message);
+      console.warn("[表格核对助手] 恢复面板位置失败：", e && e.message);
     }
   }
 
@@ -219,7 +235,7 @@
   function scanCurrentPage() {
     const page = GD.scan.readPage();
     if (!page.ok) {
-      state.ui.setPage(page.info.warnings[0] || "没有识别到工单", "empty");
+      state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
       return null;
     }
 
@@ -267,6 +283,48 @@
     return { page, added, sameAsLast };
   }
 
+  // ------------------------------------------------------------ 列配对
+  /**
+   * 页面上的列 ↔ 台账的列。
+   *
+   * 这一步决定"比哪些列"，是整个通用化的关键：不再假设有电话/事项/负责人/状态，
+   * 而是两边能对上几列就比几列。配对结果必须显示出来——推断就可能推错，
+   * 用户得能一眼发现"它把金额配到单价上了"，然后把列改名或换个表头。
+   */
+  function buildPairs(pageInfo) {
+    if (!GD.columns || !state.ledger) return null;
+    const sysMeta = (pageInfo && pageInfo.columnMeta) || [];
+    const ledMeta = state.ledger.columnMeta || [];
+    if (!sysMeta.length || !ledMeta.length) return null;
+
+    const info = GD.columns.pairColumns(sysMeta, ledMeta, {
+      sysKeyCi: pageInfo.keyColumn,
+      ledKeyCi: state.ledger.keyColumn,
+    });
+    state.pairsInfo = info;
+    updateCompareLine(info);
+    return info;
+  }
+
+  function updateCompareLine(info) {
+    if (!state.ui) return;
+    if (!info) {
+      state.ui.setCompare("这一页没读出列信息", "empty");
+      return;
+    }
+    const n = info.pairs.length;
+    if (!n) {
+      state.ui.setCompare("两边没有能对上的列", "empty",
+        "只能判断哪条有、哪条没有，没法比内容");
+      return;
+    }
+    const brief = GD.columns.describePairs(info.pairs, 4);
+    const title = info.pairs
+      .map((p) => `${p.sysName} ↔ ${p.ledName}　（${p.how}）`)
+      .join("\n");
+    state.ui.setCompare(`比 ${n} 列：${brief}`, "", title);
+  }
+
   // ------------------------------------------------------------ 核对
   function runCheck(opts) {
     const o = opts || {};
@@ -290,10 +348,16 @@
 
       state.watch = true; // 用过一次之后开始盯页面变化
 
+      const pairsInfo = buildPairs(page.info) || state.pairsInfo;
+      state.sysHeaders = (page.info.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name }));
       const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
         ledgerPath: state.ledger.name,
         ledgerSheet: state.ledger.sheet,
         deferMissingInSystem: !state.finalized,
+        columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
+        columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
+        systemHeaders: state.sysHeaders,
+        ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
       });
 
       // 把扫描阶段的提示（列没认全等）并进去
@@ -307,7 +371,7 @@
         toast(`核对完成，发现 ${result.diffs.length} 处差异`);
       }
     } catch (err) {
-      console.error("[工单核对助手] 核对失败：", err);
+      console.error("[表格核对助手] 核对失败：", err);
       toast((err && err.message) || "核对失败");
     } finally {
       state.busy = false;
@@ -332,10 +396,15 @@
       finalized: true,
     });
 
+    const pairsInfo = state.pairsInfo;
     const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
       ledgerPath: state.ledger.name,
       ledgerSheet: state.ledger.sheet,
       deferMissingInSystem: false,
+      columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
+      columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
+      systemHeaders: state.sysHeaders || [],
+      ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
     });
     state.result = result;
     state.ui.renderResult(result, { finalized: true });
@@ -392,7 +461,7 @@
       });
       toast("报告已开始下载");
     } catch (err) {
-      console.error("[工单核对助手] 导出失败：", err);
+      console.error("[表格核对助手] 导出失败：", err);
       toast("导出失败：" + ((err && err.message) || "未知错误"));
     }
   }
