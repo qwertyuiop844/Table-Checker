@@ -89,6 +89,12 @@ node e2e.js 9223
 - **用户的手永远优先**：自动恢复上次台账是异步的，用户手动选了就丢掉恢复结果。
 - **权限只要三项**：`activeTab` / `scripting` / `storage`，不申请「读取所有网站」。
 
+## 版本管理
+
+仓库：https://github.com/qwertyuiop844/Table-Checker
+
+提交约定、什么该进仓库什么不该进、网络出问题怎么处理，见 [GIT.md](GIT.md)。
+
 ## 已知限制
 
 只认 `.xlsx / .xlsm`；只读 DOM 里的表格（canvas 画的表读不到）；只在 Edge 158 实测过；桌面版仅 Windows。
