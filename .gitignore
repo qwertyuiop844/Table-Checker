@@ -2,6 +2,7 @@
 工作脚本/扩展/_dev/profile*/
 工作脚本/扩展/_dev/devext/
 工作脚本/扩展/_dev/dl/
+工作脚本/扩展/_dev/out/
 
 # 端到端测试时复制出来的台账副本
 工作脚本/扩展/_dev/台账_e2e.xlsx

@@ -484,11 +484,12 @@
 
       setCollapsed,
 
-      setLedger(name, rows) {
+      setLedger(name, rows, keyName) {
         if (name) {
-          lblLedger.textContent = `${name}  ·  ${rows} 条工单`;
+          const byKey = keyName ? `  ·  按「${keyName}」对` : "";
+          lblLedger.textContent = `${name}  ·  ${rows} 条${byKey}`;
           lblLedger.classList.remove("empty");
-          lblLedger.title = name;
+          lblLedger.title = `${name}\n共 ${rows} 条${keyName ? `\n按「${keyName}」列对齐` : ""}`;
           btnPick.textContent = "换一个";
         } else {
           lblLedger.textContent = "未选择台账";

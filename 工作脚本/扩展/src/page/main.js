@@ -73,12 +73,30 @@
     // 恢复旧台账是"锦上添花"，用户的手动选择永远优先，这里直接把结果丢掉。
     if (o.fromRestore && state.userPicked) return;
 
-    const sheet = wb.sheets[0];
-    const parsed = GD.ledger.parseRows(sheet.rows, { source: "ledger" });
+    // 一个工作簿常常有好几张表（封面、汇总、说明、真正的数据）。
+    // 不猜"第一张就是数据"，每张都试一遍，取能读出最多记录的那张。
+    let sheet = null;
+    let parsed = null;
+    for (const sh of wb.sheets) {
+      const p = GD.ledger.parseRows(sh.rows, { source: "ledger" });
+      if (!parsed || p.orders.length > parsed.orders.length) {
+        sheet = sh;
+        parsed = p;
+      }
+    }
+    if (wb.sheets.length > 1) {
+      parsed.warnings.push(`这个文件有 ${wb.sheets.length} 个工作表，用的是「${sheet.name}」`);
+    }
 
     if (!parsed.orders.length) {
+      // 把"到底为什么读不出来"说清楚：是没找到表头，还是找到了但没有能对齐的列
+      const detail = (parsed.warnings || [])
+        .filter((w) => w && !w.includes("不参与比对"))
+        .slice(0, 2)
+        .join("；");
       throw new Error(
-        "台账里没读到工单。请确认表头附近有「工单号」「电话」这类列名，且下面有数据。"
+        detail ||
+          "这份表里没读到数据。请确认表头行下面有内容，且有一列每行都不同（编号 / 单号 / 序号）。"
       );
     }
 
@@ -87,6 +105,7 @@
       orders: parsed.orders,
       sheet: sheet.name,
       headerIndex: parsed.headerIndex,
+      keyColumnName: parsed.keyColumnName || "",
       warnings: parsed.warnings,
     };
 
@@ -96,7 +115,7 @@
     state.lastPageIds = "";
     state.result = null;
 
-    state.ui.setLedger(name, parsed.orders.length);
+    state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
     state.ui.setSession({ count: 0 });
     state.ui.renderResult(null);
     state.ui.setPage("尚未识别", "empty");
@@ -104,7 +123,8 @@
     if (parsed.warnings.length) {
       state.ui.toast(parsed.warnings[0]);
     } else {
-      state.ui.toast(`台账已读入 ${parsed.orders.length} 条`);
+      const by = parsed.keyColumnName ? `，按「${parsed.keyColumnName}」对齐` : "";
+      state.ui.toast(`已读入 ${parsed.orders.length} 条${by}`);
     }
   }
 
