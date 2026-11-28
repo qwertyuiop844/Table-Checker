@@ -314,3 +314,4 @@ class App:
 | `node _dev/near_id_test.js` | 工单号边界（只差一位数字不匹配） |
 | `node _dev/xlsx_test.js` / `report_test.js` | 解析 105 格 / 报告 5 sheet |
 | `node _dev/e2e.js 9223` | 真实 Edge 全流程（需本地测试页 + 调试端口） |
+| `node _dev/panel_test.js 9223` | 面板不挡按钮：hit-test + 拖动 + 收起 + 位置记忆 |
