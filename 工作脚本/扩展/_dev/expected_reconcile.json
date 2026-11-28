@@ -1,0 +1,196 @@
+{
+ "system_orders": [
+  {
+   "orderId": "GD20241126001",
+   "phone": "1381234S678",
+   "subject": "村道排水沟堵塞影响出行",
+   "owner": "张建国",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126002",
+   "phone": "13900001111",
+   "subject": "自来水停水三天未恢复",
+   "owner": "李英",
+   "status": "已办结",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126003",
+   "phone": "136SSSS8888",
+   "subject": "亻杲请讲度畜询",
+   "owner": "王志强",
+   "status": "",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126004",
+   "phone": "13711112222",
+   "subject": "路灯损坏需要维修",
+   "owner": "赵香梅",
+   "status": "已提交",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD2024112600S",
+   "phone": "13S22223333",
+   "subject": "邻里宅基地界址纠纷",
+   "owner": "孙德海",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126006",
+   "phone": "13633334444",
+   "subject": "村囗垃圾清运不及时",
+   "owner": "周长青",
+   "status": "待处理",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126007",
+   "phone": "13844445555",
+   "subject": "衣村合乍疗报销咨词",
+   "owner": "吴丽娟",
+   "status": "已办结",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126008",
+   "phone": "139SSSS6666",
+   "subject": "灌溉渠年久失修漏水",
+   "owner": "郑国平",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126009",
+   "phone": "13066667777",
+   "subject": "五俣户冬季取暖国难",
+   "owner": "冯干迁",
+   "status": "已提交",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126010",
+   "phone": "13177778888",
+   "subject": "村内道路硬化进度咨洵",
+   "owner": "际志远",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126011",
+   "phone": "13288889999",
+   "subject": "退耕还林补贴发放亘询",
+   "owner": "褚明辉",
+   "status": "待处理",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126012",
+   "phone": "13399990000",
+   "subject": "养殖场粪亏处理投诉",
+   "owner": "卫红梅",
+   "status": "办理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126013",
+   "phone": "13411112222",
+   "subject": "小学门囗交通拥堵",
+   "owner": "",
+   "status": "已办结",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126014",
+   "phone": "13S22223333",
+   "subject": "危房改造申请忉料咨询",
+   "owner": "沈秀珍",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126015",
+   "phone": "13633330000",
+   "subject": "水库泄洪预雪通知咨询",
+   "owner": "韩立新",
+   "status": "已提交",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126016",
+   "phone": "13744441111",
+   "subject": "田间机#损坏无灌溉",
+   "owner": "杨振华",
+   "status": "待处理",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126017",
+   "phone": "138SSSS2222",
+   "subject": "村卫生室药品短缺",
+   "owner": "朱桂芳",
+   "status": "处理中",
+   "confidence": 1.0
+  },
+  {
+   "orderId": "GD20241126018",
+   "phone": "13966663333",
+   "subject": "土地流转合同纠纷调解",
+   "owner": "奉建军",
+   "status": "办理中",
+   "confidence": 1.0
+  }
+ ],
+ "ledger_note": "JS 侧直接读同一份 台账_模拟.xlsx，不在这里固化",
+ "diffs": [
+  {
+   "kind": "missing_in_ledger",
+   "orderId": "GD20241126004",
+   "message": "系统里有、台账里没有：路灯损坏需要维修",
+   "suggestion": "台账补录「GD20241126004」；第4行「GD20241125099」可能就是它（77%），先看是否录错号",
+   "confidence": 1.0
+  },
+  {
+   "kind": "missing_in_system",
+   "orderId": "GD20241125099",
+   "message": "台账第4行已经标了「已办结」，但这行还留在台账里：上月路灯维修（已办结未删除）",
+   "suggestion": "已经办结，直接从台账删掉第4行；系统里的「GD20241126004」可能就是它（77%），先看这行的工单号",
+   "confidence": 1.0
+  },
+  {
+   "kind": "field_mismatch",
+   "orderId": "GD20241126007",
+   "message": "状态没同步：系统为「已办结」，台账「处理中」",
+   "suggestion": "请把台账第10行的状态更新为「已办结」",
+   "confidence": 0.95
+  },
+  {
+   "kind": "field_mismatch",
+   "orderId": "GD20241126009",
+   "message": "负责人不一致：系统为「冯干迁」，台账「冯玉兰」",
+   "suggestion": "请核对台账第12行的负责人",
+   "confidence": 0.55
+  },
+  {
+   "kind": "field_mismatch",
+   "orderId": "GD20241126013",
+   "message": "状态没同步：系统为「已办结」，台账「已提交」",
+   "suggestion": "请把台账第16行的状态更新为「已办结」",
+   "confidence": 0.95
+  }
+ ],
+ "stats": {
+  "systemCount": 18,
+  "ledgerCount": 18,
+  "matchedCount": 17,
+  "missingInLedger": 1,
+  "missingInSystem": 1,
+  "pendingMissingInSystem": 0,
+  "fieldMismatch": 3,
+  "ambiguous": 0
+ }
+}

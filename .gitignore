@@ -1,0 +1,31 @@
+# 浏览器测试用 profile（每轮一个，几百 MB，纯本地临时产物）
+工作脚本/扩展/_dev/profile*/
+工作脚本/扩展/_dev/devext/
+工作脚本/扩展/_dev/dl/
+
+# 端到端测试时复制出来的台账副本
+工作脚本/扩展/_dev/台账_e2e.xlsx
+
+# 解压出来供 Edge 加载的扩展副本（源码在 工作脚本/扩展/，成品 zip 在 生成产物/打包/）
+生成产物/打包/工单核对助手/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# 编辑器与系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 工具自身的工作区数据（含本地记忆，不入库）
+.workbuddy/
+
+# 运行时产生的临时文件
+*.log
+~$*

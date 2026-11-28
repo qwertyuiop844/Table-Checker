@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>便民服务热线工单管理系统</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #f0f2f5; color: #1f2329;
+    font: 14px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  .topbar {
+    height: 56px; background: #1a5fb4; color: #fff;
+    display: flex; align-items: center; padding: 0 24px; gap: 14px;
+  }
+  .topbar .logo {
+    width: 28px; height: 28px; border-radius: 6px; background: rgba(255,255,255,.22);
+    display: grid; place-items: center; font-size: 15px; font-weight: 700;
+  }
+  .topbar h1 { font-size: 16px; font-weight: 500; margin: 0; letter-spacing: .5px; }
+  .topbar .who { margin-left: auto; font-size: 13px; opacity: .85; }
+
+  .wrap { padding: 16px 24px 40px; max-width: 1180px; margin: 0 auto; }
+
+  .filters {
+    background: #fff; border-radius: 8px; padding: 14px 16px;
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .filters label { font-size: 13px; color: #646a73; }
+  .filters input {
+    height: 32px; border: 1px solid #d0d3d6; border-radius: 4px;
+    padding: 0 10px; font-size: 13px; width: 190px; outline: none;
+  }
+  .filters input:focus { border-color: #1a5fb4; }
+  .btn {
+    height: 32px; padding: 0 16px; border-radius: 4px; border: 1px solid #d0d3d6;
+    background: #fff; font-size: 13px; cursor: pointer; color: #1f2329;
+  }
+  .btn.primary { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .tabs { display: flex; gap: 26px; margin: 16px 2px 0; border-bottom: 1px solid #e5e6eb; }
+  .tab {
+    padding: 9px 2px 11px; font-size: 14px; color: #646a73; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab.active { color: #1a5fb4; border-bottom-color: #1a5fb4; font-weight: 500; }
+
+  .card {
+    background: #fff; border-radius: 8px; margin-top: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04); overflow: hidden;
+  }
+  table { border-collapse: collapse; width: 100%; }
+  thead th {
+    background: #f7f8fa; font-weight: 500; font-size: 13px; color: #646a73;
+    text-align: left; padding: 11px 12px; border-bottom: 1px solid #e5e6eb;
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 11px 12px; border-bottom: 1px solid #f0f1f3;
+    font-size: 13px; vertical-align: middle;
+  }
+  tbody tr:hover { background: #f7faff; }
+  td.mono { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; }
+  td.subject { max-width: 300px; }
+
+  .tag { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; }
+  .tag.pending { background: #e8f3ff; color: #1a5fb4; }
+  .tag.doing   { background: #fff4e6; color: #b35c00; }
+  .tag.done    { background: #e8f8ee; color: #1a7f43; }
+  .tag.sent    { background: #f2f3f5; color: #5c6370; }
+
+  .link { color: #1a5fb4; cursor: pointer; text-decoration: none; }
+  .link + .link { margin-left: 10px; }
+
+  .pager {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 16px; font-size: 13px; color: #646a73;
+  }
+  .pager .spacer { margin-left: auto; }
+
+  .mini { margin-top: 14px; }
+  .mini th, .mini td { padding: 8px 12px; font-size: 13px; }
+
+  .hint {
+    margin-top: 18px; font-size: 12.5px; color: #8a9099; line-height: 1.8;
+    border-left: 3px solid #d0d3d6; padding-left: 12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">12345</div>
+  <h1>便民服务热线工单管理系统</h1>
+  <span class="who">当前用户：志愿者小李 · 城关镇</span>
+</div>
+
+<div class="wrap">
+  <div class="filters">
+    <label>工单编号</label><input placeholder="请输入工单编号">
+    <label>来电号码</label><input placeholder="请输入来电号码">
+    <label>办理状态</label><input placeholder="全部" readonly style="width:110px">
+    <button class="btn primary">查询</button>
+    <button class="btn">重置</button>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active">全部</div>
+    <div class="tab">待处理</div>
+    <div class="tab">处理中</div>
+    <div class="tab">已提交</div>
+    <div class="tab">已办结</div>
+  </div>
+
+  <div class="card">
+    <table id="orderTable">
+      <thead>
+        <tr>
+          <th style="width:150px">工单编号</th>
+          <th style="width:130px">来电号码</th>
+          <th>诉求内容</th>
+          <th style="width:100px">承办单位</th>
+          <th style="width:100px">办理状态</th>
+          <th style="width:110px">操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="pager">
+      <span>共 <b id="total">18</b> 条，第 <b id="curPage">1</b>/<b id="pageCount">2</b> 页</span>
+      <span class="spacer"></span>
+      <button class="btn" id="prev">上一页</button>
+      <button class="btn" id="next">下一页</button>
+    </div>
+  </div>
+
+  <table class="mini">
+    <thead><tr><th>日期</th><th>新增</th><th>办结</th></tr></thead>
+    <tbody>
+      <tr><td>11-25</td><td>3</td><td>1</td></tr>
+      <tr><td>11-26</td><td>15</td><td>2</td></tr>
+    </tbody>
+  </table>
+
+  <div class="hint">
+    这是用于测试「工单核对助手」的模拟页面，数据是虚构的。<br>
+    页面上的工单与 <code>台账_模拟.xlsx</code> 之间故意留了几处出入：<br>
+    系统有 GD20241126004、台账里没有；台账里有 GD20241125099、系统里没有；<br>
+    GD20241126007 和 GD20241126013 的状态两边不一致。
+  </div>
+</div>
+
+<script>
+  // 系统里的 18 条工单（页面上的真实文本，扩展读 DOM 拿到的就是这些）
+  const ORDERS = [
+    ["GD20241126001", "13812345678", "村道排水沟堵塞影响出行", "张建国", "处理中"],
+    ["GD20241126002", "13900001111", "自来水停水三天未恢复", "李秀英", "已办结"],
+    ["GD20241126003", "13655558888", "低保申请进度查询", "王志强", "待处理"],
+    ["GD20241126004", "13711112222", "路灯损坏需要维修", "赵春梅", "已提交"],
+    ["GD20241126005", "13522223333", "邻里宅基地界址纠纷", "孙德海", "处理中"],
+    ["GD20241126006", "13633334444", "村口垃圾清运不及时", "周长青", "待处理"],
+    ["GD20241126007", "13844445555", "农村合作医疗报销咨询", "吴丽娟", "已办结"],
+    ["GD20241126008", "13955556666", "灌溉渠年久失修漏水", "郑国平", "处理中"],
+    ["GD20241126009", "13066667777", "五保户冬季取暖困难", "冯玉兰", "已提交"],
+    ["GD20241126010", "13177778888", "村内道路硬化进度咨询", "陈志远", "处理中"],
+    ["GD20241126011", "13288889999", "退耕还林补贴发放查询", "褚明辉", "待处理"],
+    ["GD20241126012", "13399990000", "养殖场粪污处理投诉", "卫红梅", "办理中"],
+    ["GD20241126013", "13411112222", "小学门口交通拥堵", "蒋文斌", "已办结"],
+    ["GD20241126014", "13522223333", "危房改造申请材料咨询", "沈秀珍", "处理中"],
+    ["GD20241126015", "13633330000", "水库泄洪预警通知咨询", "韩立新", "已提交"],
+    ["GD20241126016", "13744441111", "田间机井损坏无法灌溉", "杨振华", "待处理"],
+    ["GD20241126017", "13855552222", "村卫生室药品短缺", "朱桂芳", "处理中"],
+    ["GD20241126018", "13966663333", "土地流转合同纠纷调解", "秦建军", "办理中"]
+  ];
+
+  const PAGE_SIZE = 10;
+  const pages = Math.ceil(ORDERS.length / PAGE_SIZE);
+  let current = 1;
+
+  const tagClass = (s) => {
+    if (s === "待处理") return "pending";
+    if (s === "已办结") return "done";
+    if (s === "已提交") return "sent";
+    return "doing";
+  };
+
+  function render() {
+    const start = (current - 1) * PAGE_SIZE;
+    const slice = ORDERS.slice(start, start + PAGE_SIZE);
+    document.getElementById("tbody").innerHTML = slice.map((o) => `
+      <tr>
+        <td class="mono">${o[0]}</td>
+        <td class="mono">${o[1]}</td>
+        <td class="subject">${o[2]}</td>
+        <td>${o[3]}</td>
+        <td><span class="tag ${tagClass(o[4])}">${o[4]}</span></td>
+        <td><a class="link">详情</a><a class="link">办理</a></td>
+      </tr>`).join("");
+
+    document.getElementById("curPage").textContent = current;
+    document.getElementById("total").textContent = ORDERS.length;
+    document.getElementById("pageCount").textContent = pages;
+    document.getElementById("prev").disabled = current <= 1;
+    document.getElementById("next").disabled = current >= pages;
+  }
+
+  document.getElementById("prev").onclick = () => { if (current > 1) { current--; render(); } };
+  document.getElementById("next").onclick = () => { if (current < pages) { current++; render(); } };
+
+  render();
+</script>
+</body>
+</html>
