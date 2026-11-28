@@ -17,6 +17,20 @@
     :host { all: initial; }
     * { box-sizing: border-box; }
 
+    /*
+     * 顶层面：带 popover 的元素会被浏览器放进 top layer，
+     * 网页里表头/侧边栏就算把 z-index 写到 2147483647 也压不到我们上面。
+     * 只要把 UA 给 popover 的默认样式（居中、边框、内边距、底色）逐条清掉，
+     * 它就是一个全屏透明、不拦点击的容器。
+     */
+    .pop {
+      position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+      width: auto; height: auto; min-width: 0; min-height: 0;
+      max-width: none; max-height: none;
+      background: transparent; overflow: visible; color: inherit;
+      pointer-events: none;
+    }
+
     .host {
       position: fixed; inset: 0; pointer-events: none;
       z-index: 2147483600;
@@ -58,7 +72,11 @@
     /* ---------------- 面板 ---------------- */
     .panel {
       position: fixed; top: 14px; right: 14px;
-      width: 424px; max-height: calc(100vh - 28px);
+      width: 424px;
+      /* 底下留出一截空白：右下角通常是系统的「下一页 / 保存」按钮，
+         面板一旦贴到屏底就会把它们压住，用户点不到也就翻不了页。
+         120px 是实测下来能稳稳让开的位置。 */
+      max-height: calc(100vh - 120px);
       background: #fff; border: 1px solid var(--line); border-radius: 12px;
       box-shadow: 0 10px 40px rgba(0,0,0,.16);
       display: none; flex-direction: column; overflow: hidden;
@@ -265,7 +283,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.2"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.2.1"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -311,7 +329,48 @@
     panel.append(hd, body, ft);
     const toastEl = el("div", "toast");
 
-    shadow.append(ball, panel, toastEl);
+    // 球、面板、提示都塞进 popover 容器里 —— 它们必须一起待在顶层，
+    // 否则会出现"面板在上面、提示被网页盖住"这种半吊子状态。
+    const pop = el("div", "pop");
+    pop.setAttribute("popover", "manual");
+    shadow.append(pop);
+    pop.append(ball, panel, toastEl);
+
+    /**
+     * 把面板送进浏览器顶层（top layer）。
+     *
+     * 之前只靠 z-index: 2147483600 压不住页面：后台系统的 sticky 表头、
+     * 固定侧边栏动不动就写 2147483647，而且它们是后渲染的，永远在上面。
+     * 进了 top layer 就跟页面不在一个层叠体系里，谁都压不住。
+     *
+     * 老浏览器（不支持 popover）直接用不了，退回去靠 z-index，功能不受影响。
+     */
+    function raiseToTop() {
+      if (typeof pop.showPopover !== "function") {
+        // 老浏览器没有 popover，直接当普通容器用，靠上面 .host 的 z-index 兜着
+        pop.removeAttribute("popover");
+        return;
+      }
+      try {
+        if (pop.matches(":popover-open")) return;
+        // 打开 top layer 时浏览器会把焦点搬进面板，用户正在网页上填表就被打断了，
+        // 所以记下原来的焦点，开完立刻还回去。
+        const before = document.activeElement;
+        pop.showPopover();
+        if (!pop.matches(":popover-open")) {
+          // 没进顶层就别硬撑：popover 没打开时是按 display:none 渲染的，
+          // 留着会变成一个永远看不见的面板 —— 这是我们最不能接受的结果。
+          pop.removeAttribute("popover");
+          return;
+        }
+        if (before && before !== document.body && typeof before.focus === "function") {
+          before.focus({ preventScroll: true });
+        }
+      } catch (_) {
+        // 还没挂到文档上，或页面把 DOM 抢走了 —— 先退化成普通容器，保证面板能显示
+        pop.removeAttribute("popover");
+      }
+    }
 
     // ---------- 事件 ----------
     let open = false;
@@ -452,6 +511,7 @@
 
       mount() {
         if (!host.isConnected) document.documentElement.appendChild(host);
+        raiseToTop();
       },
 
       show() {

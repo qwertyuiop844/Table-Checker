@@ -905,7 +905,111 @@ Python 71 个单测、JS↔Python 对照 76/34 项、xlsx 105 格、报告 5 个
 
 ---
 
+## E38 · 面板被网页压住：z-index 这条路走到头了
+
+用户连发两张截图。第一张：面板停在右侧，网页的 sticky 表头横穿面板中部，把进度条和统计条盖住。
+第二张：面板拖到左侧，网页侧边栏的「费用用量 / 免费额度 / 模型用量」直接压在面板文字上，
+两套文字叠在一起，看不清哪个是自己的。
+
+### 先判断是谁的问题
+
+不是浏览器 bug，是**层级（z-index）没赢**，属于我们自己的问题。
+
+面板当时写的是 `z-index: 2147483600`，离 `int` 上限只差 47，看着"已经很高了"。
+但后台系统普遍有两类东西：`position: sticky` 的表头、`position: fixed` 的侧边栏，
+它们经常直接写 `2147483647`，而且是 SPA **后渲染**的——DOM 顺序上永远在我们后面。
+
+同 z-index 时后出现的在上；比我们高时就压死我们。这是一场打不赢的军备竞赛：
+今天加到上限，明天遇到更狂的站还是输。
+
+### 修法：不打了，直接换战场
+
+用 **popover**（`popover="manual"`）把面板包起来。带 popover 的元素会被浏览器放进 **top layer**，
+渲染在任何 z-index 之上——因为它跟页面根本不在同一个层叠体系里比较。
+
+```js
+const pop = el("div", "pop");
+pop.setAttribute("popover", "manual");   // manual = 不点外面关、不按 ESC 关
+shadow.append(pop);
+pop.append(ball, panel, toastEl);        // 球和提示也得一起进来
+```
+
+`manual` 这个值很关键：默认的 `auto` 会在点页面任何地方、按 ESC 时自动关闭。
+对一个"边翻页边核对"的悬浮面板来说，点一下网页面板就消失是灾难。
+
+样式上要把 UA 给 popover 的默认值（居中、`margin:auto`、边框、内边距、`Canvas` 底色、
+`overflow:auto`）逐条清掉，它才变成一个全屏透明、不拦点击的容器。
+
+**为什么不用 `<dialog>` + `showModal()`**：`showModal` 会给页面加 inert 遮罩，
+用户就没法翻页了——直接违反"面板出现时仍要能操作系统"这条铁律。
+`dialog.show()`（非 modal）好用，但**不进 top layer**，等于没修。
+
+### 踩坑：popover 会"藏"面板
+
+`showPopover()` 失败（元素还没挂到文档、页面把 DOM 抢走、浏览器不支持）时，
+元素停在 `[popover]:not(:popover-open)` 状态，UA 样式是 `display:none`。
+结果是**面板彻底不显示**——比被遮挡严重得多。
+
+所以加了三层保险：
+
+```js
+if (typeof pop.showPopover !== "function") { pop.removeAttribute("popover"); return; }
+try {
+  pop.showPopover();
+  if (!pop.matches(":popover-open")) { pop.removeAttribute("popover"); return; }
+} catch (_) {
+  pop.removeAttribute("popover");     // 宁可退回高 z-index，也不能让面板消失
+}
+```
+
+退化成普通 div 后，还有 `.host` 的 `z-index: 2147483600` 兜着，至少和改之前一样能用。
+
+### 踩坑：打开 top layer 会抢焦点
+
+`showPopover()` 会把焦点搬进面板。用户正在网页上填表、或者正要点「下一页」，
+焦点被抢走就是一次实实在在的打断。处理：开之前记下 `document.activeElement`，开完立刻 `focus()` 还回去
+（`preventScroll: true`，别把人家的页面滚跑）。
+
+### 顺带修掉一个测试抓出来的回归
+
+改完跑原有的 `panel_test.js`，红了：面板与「下一页」**重叠 12px**。
+
+跟 top layer 无关——是结果变多后面板高度涨到 702px，`max-height: calc(100vh - 28px)` 允许它贴到屏底。
+12px 不至于点不到，但"挡住按钮"是用户最早报的 bug，不能退回去。
+`max-height` 改成 `calc(100vh - 120px)`，底部常留一截空白，正好让开右下角的翻页/保存按钮。
+
+### 验证
+
+新增 `_dev/top_test.js`（headless Edge + CDP，真实扩展）：
+
+```
+pop 处于 :popover-open: true          ← 真进了 top layer，不是退化成普通容器
+面板区域命中元素: host                ← 在页面上盖了一层 z-index:2147483647 的全屏遮罩
+面板中心命中元素: host
+拖动后: {"l":377,"t":112}             ← 拖到左侧后依然压在最上
+拖到左侧后命中: host
+```
+
+关键手法：先往页面注入 `position:fixed; inset:0; z-index:2147483647` 的遮挡层，
+再用 `document.elementFromPoint()` 问"面板中心那一点，浏览器认为最上面的是谁"。
+回答是 `host`（我们的）而不是 `__blocker`，才算真的赢。光看截图肉眼看不出层级关系。
+
+回归 `panel_test.js` 6 项全过：高度不占满屏、不挡「下一页」、可拖动、可收起、
+收起后 `elementFromPoint` 命中 `next`、位置能记住。
+
+### 教训
+
+- **z-index 是比大小，不是比聪明**。只要还在同一层叠体系里，就永远有比你大的数，
+  而且晚渲染的天然占便宜。真正该做的是换个体系（top layer），而不是加到 2147483647。
+- **兜底路径必须自己会退**。popover 用不了的代价不是"少个特效"，而是"面板看不见"。
+  所以每一个失败分支都写了 `removeAttribute("popover")`，退回老方案。
+- **改层级会顺带暴露布局问题**。老测试之所以一直绿，是因为面板内容刚好没长到那个高度。
+  回归测试不是走流程，它这次真的拦住了一次退化。
+
+---
+
 ## 扩展版验收（交付前）
+
 
 | 检查项 | 结果 |
 |---|---|
@@ -925,7 +1029,9 @@ Python 71 个单测、JS↔Python 对照 76/34 项、xlsx 105 格、报告 5 个
 | **老场景不被改坏（v0.2）** | 通用模式 vs 老模式，同批 12345 数据 5/5 条差异（含文字、建议）完全一致 |
 | **数字/日期归一化** | `1,200`=`1200`、`23.50`=`23.5`、`2026/11/28`=`2026-11-28` 不误报；`12.00`≠`12.5` 照报 |
 | **配对结果可见** | 面板「比对」行写出配了哪几列，悬停看"按什么配上的"；报告多一张「比对了哪些列」 |
-| 打包 | 16 个文件 / 66.3 KB，不含任何测试与 profile |
+| **不被网页遮挡（v0.2.1）** | 页面注入 `z-index:2147483647` 全屏遮罩后，面板中心 `elementFromPoint` 仍命中面板；拖到左侧同样 |
+| **popover 失败可退化** | 不支持 / 未挂载 / 未 open 三种情况都摘掉 `popover`，退回高 z-index，面板不会消失 |
+| 打包 | 16 个文件 / 68.6 KB，不含任何测试与 profile |
 
 ## 扩展版遗留问题
 
