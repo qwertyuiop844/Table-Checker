@@ -141,6 +141,22 @@
       return finish(auto, hits, texts, rows, warnings);
     }
 
+    // ---- 第 4 层：反向验证。"这行当表头，下面读得出数据吗？" ----
+    // 专治"列名全是年份/数字"的表（科目\年度 | 2025 | 2024 | 2023…）：
+    // isHeaderish 里"表头不该全是数字"那一条会把这种表头毙掉，
+    // 而它其实是最正常不过的期间表头。
+    const struct = firstStructuralHeader(rows, limit);
+    if (struct >= 0) {
+      const texts = {};
+      const hits = {};
+      const row = rows[struct] || [];
+      for (let ci = 0; ci < row.length; ci++) texts[ci] = (row[ci] || "").trim();
+      warnings.push(
+        `按表格结构把第 ${struct + 1} 行当表头（${previewNames(row)}）`
+      );
+      return finish(struct, hits, texts, rows, warnings);
+    }
+
     warnings.push(
       "这份表里没认出表头。请确认前 12 行内有列名行，且列名下面是数据。"
     );
@@ -180,6 +196,67 @@
       }
     }
     return best;
+  }
+
+  function nonEmptyCount(row) {
+    return (row || []).filter((c) => String(c == null ? "" : c).trim()).length;
+  }
+
+  /**
+   * 一行"能不能当表头"，从结构上打分。不合格返回 -1。
+   *
+   * 为什么需要这个：isHeaderish 有一条"表头里不该全是数字"，用来挡住数据行。
+   * 但**年份当列名**太常见了（财务指标表：科目\年度 | 2025 | 2024 | 2023…），
+   * 那一条直接把第 1 行毙掉，整张表就"没认出表头"。
+   *
+   * 这里的思路反过来：不猜"这行像不像表头"，而是问"如果它是表头，
+   * 下面那一坨能不能顺顺当当地读成数据"。能，就是表头。
+   *
+   * 判据：
+   *   - 非空格 >= 2，每格 <= 16 字，且互不重复（表头列名不该重名）；
+   *   - 下面至少 2 行有数据，且列数不比你少太多（挡掉"统计周期：… 维护人：…"这种说明行）；
+   *   - 表头有值的列，下面得填得住（非空率 >= 0.4）。
+   */
+  function headerCandidateScore(rows, i, limit) {
+    const cells = (rows[i] || []).map((c) => String(c == null ? "" : c).trim());
+    const nonEmpty = cells.filter(Boolean);
+    if (nonEmpty.length < 2) return -1;
+
+    if (nonEmpty.some((c) => c.length > 16)) return -1;
+    if (new Set(nonEmpty).size !== nonEmpty.length) return -1;
+
+    const below = [];
+    for (let r = i + 1; r < rows.length && below.length < 20; r++) {
+      const rr = rows[r] || [];
+      if (!rr.some((c) => String(c == null ? "" : c).trim())) continue;
+      below.push(rr);
+    }
+    if (below.length < 2) return -1;
+
+    const avgCols = below.reduce((s, rr) => s + nonEmptyCount(rr), 0) / below.length;
+    if (nonEmpty.length < Math.min(3, Math.ceil(avgCols * 0.5))) return -1;
+
+    const cols = [];
+    for (let ci = 0; ci < cells.length; ci++) if (cells[ci]) cols.push(ci);
+    let fillSum = 0;
+    for (const ci of cols) {
+      const filled = below.filter((rr) => String(rr[ci] == null ? "" : rr[ci]).trim()).length;
+      fillSum += filled / below.length;
+    }
+    const fillRate = cols.length ? fillSum / cols.length : 0;
+    if (fillRate < 0.4) return -1;
+
+    // 全是数字的列名（年份/月份）轻微扣分，但不否决 —— 这正是要救的那类表
+    const numeric = nonEmpty.filter((c) => /^[\d.,%+\-万亿]+$/.test(c)).length;
+    return nonEmpty.length + fillRate * 4 - (numeric / nonEmpty.length) * 0.5;
+  }
+
+  /** 从上往下找第一行结构上合格的 —— 表头一定在数据上面，越靠上越可信 */
+  function firstStructuralHeader(rows, limit) {
+    for (let i = 0; i < limit; i++) {
+      if (headerCandidateScore(rows, i, limit) > 0) return i;
+    }
+    return -1;
   }
 
   function previewNames(row) {
@@ -336,10 +413,24 @@
     }
 
     const seen = {};
+    const colCount = head.headerTexts && head.headerTexts.byIndex
+      ? Object.keys(head.headerTexts.byIndex).length
+      : 0;
+    const groupRows = [];
     for (let r = headerIdx + 1; r < rows.length; r++) {
       const row = rows[r] || [];
       const excelRow = r + 1; // 1-based，和用户在 Excel 里看到的行号一致
       if (!row.some((c) => (c || "").trim())) continue; // 空行
+
+      // 分组小标题：整行只有一格有字（「成长能力指标」「每股指标」）。
+      // 财务表、统计表里到处都是这种分段标题，当成数据会读出一堆空记录，
+      // 还会把"记录数"虚增一倍。
+      if (colCount >= 3 && nonEmptyCount(row) <= 1) {
+        if ((row.find((c) => String(c == null ? "" : c).trim()) || "").trim()) {
+          groupRows.push(excelRow);
+        }
+        continue;
+      }
 
       const pick = (logical) => {
         const ci = columns[logical];
@@ -379,6 +470,12 @@
         rowIndex: excelRow,
         confidence: 1.0,
       });
+    }
+
+    if (groupRows.length) {
+      warnings.push(
+        `跳过 ${groupRows.length} 行分段小标题（如第 ${groupRows.slice(0, 3).join("、")} 行），它们不是数据`
+      );
     }
 
     if (orders.length === 0) {

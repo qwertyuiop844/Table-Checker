@@ -58,14 +58,44 @@
     return /[%％]$/.test(String(s == null ? "" : s).trim());
   }
 
-  /** 数值解析："1,234.50" / "￥1200" / "85%" / "-3" → number；不是数字返回 null */
+  /**
+   * 数值解析："1,234.50" / "￥1200" / "85%" / "1347.78亿" / "1.05万亿" → number；不是数字返回 null
+   *
+   * 单位换算是后加的：财务、统计类的表几乎都写「1347.78亿」「1.05万亿」，
+   * 不换算的话 parseNum 直接返回 null，这一列被判成"文字"，
+   * 于是「1347.78亿」和「134778000000」永远不相等 —— 比对结果全是假差异。
+   */
+  const AMOUNT_UNIT = { 万亿: 1e12, 千万: 1e7, 百万: 1e6, 亿: 1e8, 万: 1e4, 千: 1e3 };
+
   function parseNum(s) {
     let t = normText(s).replace(/[¥$€£,]/g, "");
     t = t.replace(/[%％]$/, "");
-    t = t.replace(/(元|万元|人民币|块)$/, "");
+
+    // 剥后缀：元 / 亿 / 万元 / 万亿元… 可能叠着写，最多剥三层
+    let mul = 1;
+    for (let guard = 0; guard < 3; guard++) {
+      const m = t.match(/(万亿|千万|百万|亿|万|千|元|人民币|块)$/);
+      if (!m) break;
+      if (AMOUNT_UNIT[m[1]]) mul *= AMOUNT_UNIT[m[1]];
+      t = t.slice(0, t.length - m[1].length);
+    }
+
     if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
-    const n = Number(t);
+    const n = Number(t) * mul;
     return Number.isFinite(n) ? n : null;
+  }
+
+  /**
+   * 两个数是否相等。
+   *
+   * 不能只写 |x-y| < 1e-6：亿级数字换算过来是 1.3e11 量级，
+   * 浮点乘法天生带零点几的误差（1347.78 * 1e8 ≈ 134777999999.99998），
+   * 用绝对容差会把它们判成"不相等"。
+   */
+  function numEqual(x, y) {
+    if (x === y) return true;
+    const d = Math.abs(x - y);
+    return d < 1e-6 || d <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
   }
 
   /**
@@ -342,12 +372,17 @@
     const nb = normText(B);
     if (na === nb) return { equal: true, sim: 1, how: "exact" };
 
-    // 数字：1,200 = 1200 = ¥1200；但 1200 ≠ 1201
+    // 数字：1,200 = 1200 = ¥1200 = 1347.78亿；但 1200 ≠ 1201
     if (type === "number") {
       const x = parseNum(A);
       const y = parseNum(B);
-      if (x !== null && y !== null && hasPct(A) === hasPct(B)) {
-        if (Math.abs(x - y) < 1e-6) return { equal: true, sim: 1, how: "number" };
+      if (x !== null && y !== null) {
+        const pa = hasPct(A);
+        const pb = hasPct(B);
+        // 一边写百分比一边写小数（6.45% ≡ 0.0645）也能对上；
+        // 但 6.45% 和 6.45 不是一回事，不能判等。
+        const eq = pa === pb ? numEqual(x, y) : numEqual(pa ? x / 100 : x, pb ? y / 100 : y);
+        if (eq) return { equal: true, sim: 1, how: "number" };
         return { equal: false, sim: nz.similarity(na, nb), how: "number" };
       }
     }

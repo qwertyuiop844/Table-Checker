@@ -244,7 +244,10 @@
       };
     }
 
-    const parsed = ledgerCore.parseRows(picked.cand.rows, { source: "system", scanLimit: 5 });
+    // scanLimit 原来是 5 —— 页面顶部通常只有标题那几行，够了。
+    // 但有些页面（报表、看板）标题占三四行、表头在第 5 行以后，
+    // 放宽到 10 跟台账侧保持一致，少一类"页面上读不出表头"。
+    const parsed = ledgerCore.parseRows(picked.cand.rows, { source: "system", scanLimit: 10 });
     const warnings = parsed.warnings.slice();
 
     // 每列的名字 / 值类型 / 样本值：后面要靠它跟台账的列配对
