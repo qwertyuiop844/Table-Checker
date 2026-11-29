@@ -19,6 +19,8 @@
 
   const MAX_ROWS = 3000;
   const MAX_CELLS_PER_ROW = 40;
+  // 拼接"左固定列 + 右滚动区"之后列会变多（财务表 86 列），这里单独放宽
+  const MAX_CELLS_WIDE = 200;
 
   function clean(s) {
     return String(s == null ? "" : s).replace(/\s+/g, " ").trim();
@@ -32,7 +34,8 @@
 
   // ------------------------------------------------------------------ 取行
   /** 从 <table> 取行。用 .rows 只拿自己的行，避免嵌套表格重复 */
-  function rowsFromTable(table) {
+  function rowsFromTable(table, maxCells) {
+    const cap = maxCells || MAX_CELLS_PER_ROW;
     const rows = [];
     const trs = table.rows || [];
     for (let i = 0; i < trs.length && rows.length < MAX_ROWS; i++) {
@@ -40,14 +43,14 @@
       if (!hasBox(tr)) continue;
       const cells = [];
       const kids = tr.children;
-      for (let c = 0; c < kids.length && cells.length < MAX_CELLS_PER_ROW; c++) {
+      for (let c = 0; c < kids.length && cells.length < cap; c++) {
         const cell = kids[c];
         const tag = cell.tagName;
         if (tag !== "TD" && tag !== "TH") continue;
         // 合并单元格会占位但没内容，按空串补上，保证列下标不串位
         const span = parseInt(cell.getAttribute("colspan") || "1", 10) || 1;
         cells.push(clean(cell.textContent));
-        for (let k = 1; k < span && cells.length < MAX_CELLS_PER_ROW; k++) cells.push("");
+        for (let k = 1; k < span && cells.length < cap; k++) cells.push("");
       }
       if (cells.length) rows.push(cells);
     }
@@ -70,6 +73,153 @@
     return rows;
   }
 
+  // ------------------------------------------- 被拆开的表格：横向拼接
+  /**
+   * 有些页面把一张表拆成「左侧固定列 + 右侧滚动区」，而且**两块各自是独立的
+   * <table>**。同花顺 F10 的财务表就是这样：
+   *
+   *   div.table_data
+   *     div.left_thead   table(1行1列 "科目\年度") + table(26行1列 指标名)
+   *     div.data_wraper  table(1行85列 日期)     + table(26行85列 数值，第一列全空)
+   *
+   * 逐张表去读，读到的永远是半张：要么只有名字没有数，要么只有数没有名字。
+   * 用户看到的"漏录 19 / 忘删 21"，根子就在这里——对齐键退化成了某个数值列。
+   *
+   * 这里按几何位置把它们拼回去：垂直方向重叠的表算同一"条带"，
+   * 条带内从左到右依次把每行的单元格接起来，条带之间再按上下顺序摞起来。
+   */
+  function rectOf(el) {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
+  }
+
+  function vOverlapRatio(a, b) {
+    const ov = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const minH = Math.min(a.h, b.h);
+    return minH > 0 ? ov / minH : 0;
+  }
+
+  function hOverlapRatio(a, b) {
+    const ov = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const minW = Math.min(a.w, b.w);
+    return minW > 0 ? ov / minW : 0;
+  }
+
+  /** 首列几乎全空 → 名字不在这一张表里，很可能是被拆开的一半 */
+  function firstColumnMostlyEmpty(rows) {
+    const body = rows.filter((r) => r.some((c) => (c || "").trim()));
+    if (body.length < 3) return false;
+    const empty = body.filter((r) => !String(r[0] == null ? "" : r[0]).trim()).length;
+    return empty / body.length >= 0.8;
+  }
+
+  const RE_NUM_CELL = /^[¥$€£]?[\d.,%+\-万亿千百]+$/;
+
+  /** 某一列里"看起来是数字"的比例 */
+  function numericRatio(rows, ci) {
+    const cells = (rows || [])
+      .map((r) => String(r[ci] == null ? "" : r[ci]).trim())
+      .filter(Boolean);
+    if (!cells.length) return 0;
+    return cells.filter((c) => RE_NUM_CELL.test(c)).length / cells.length;
+  }
+
+  /**
+   * 值得尝试拼接的信号：这张表的首列是数值（或者干脆是空的）。
+   * 正常表格首列放的是名称，只有"被拆掉左半张"的表才会一上来就是数。
+   */
+  function looksLikeValueOnly(rows) {
+    return numericRatio(rows, 0) >= 0.6 || firstColumnMostlyEmpty(rows);
+  }
+
+  /** 拼出来的结果得真的更完整：首列变成文字名称、列数变多 */
+  function stitchedIsBetter(orig, merged) {
+    if (!merged || merged.length < orig.length) return false;
+    const maxCols = (rs) => rs.reduce((m, r) => Math.max(m, r.length), 0);
+    if (maxCols(merged) <= maxCols(orig)) return false;
+    const body = merged.filter((r) => r.some((c) => (c || "").trim()));
+    if (body.length < 3) return false;
+    const named = body.filter((r) => String(r[0] == null ? "" : r[0]).trim()).length;
+    if (named / body.length < 0.7) return false;
+    // 拼完之后首列应该是名称，不再是数字；否则说明拼错了对象
+    return numericRatio(merged, 0) <= 0.3;
+  }
+
+  /** 同一横排的表拼成一行一行 */
+  function mergeBand(items) {
+    const sorted = items.slice().sort((a, b) => a.rect.left - b.rect.left);
+    let out = null;
+    const kept = [];
+    for (const it of sorted) {
+      // 同一块内容被渲染了两遍（固定在顶 / 滚动区各一份），跳过重复的
+      if (kept.some((r) => hOverlapRatio(r, it.rect) >= 0.6)) continue;
+      const rows = rowsFromTable(it.el, MAX_CELLS_WIDE);
+      if (!rows.length) continue;
+      if (!out) {
+        out = rows.map((r) => r.slice());
+        kept.push(it.rect);
+        continue;
+      }
+      if (rows.length !== out.length) continue; // 行数对不齐，拼上也是错位，宁可不拼
+      for (let i = 0; i < out.length; i++) out[i] = out[i].concat(rows[i]);
+      kept.push(it.rect);
+    }
+    return out;
+  }
+
+  function stitchSplitTables(tableEl) {
+    if (!tableEl || typeof tableEl.getBoundingClientRect !== "function") return null;
+    const self = rectOf(tableEl);
+    if (!self.w || !self.h) return null;
+
+    // 往上找"装着同一横排其他表"的容器，最多三层（table → wrapper → wrapper）
+    let container = null;
+    let node = tableEl.parentElement;
+    for (let k = 0; k < 3 && node; k++, node = node.parentElement) {
+      const others = Array.from(node.querySelectorAll("table")).filter(
+        (t) => t !== tableEl && hasBox(t)
+      );
+      if (others.some((t) => vOverlapRatio(rectOf(t), self) >= 0.5)) {
+        container = node;
+        break;
+      }
+    }
+    if (!container) return null;
+
+    const items = Array.from(container.querySelectorAll("table"))
+      .filter(hasBox)
+      .map((t) => ({ el: t, rect: rectOf(t) }))
+      .filter((it) => it.rect.w > 0 && it.rect.h > 0);
+    if (items.length < 2) return null;
+    items.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+
+    // 按垂直重叠分组：表头一条带、表体一条带
+    const bands = [];
+    for (const it of items) {
+      const hit = bands.find((b) => vOverlapRatio(b.rect, it.rect) >= 0.5);
+      if (hit) {
+        hit.items.push(it);
+        hit.rect = {
+          left: Math.min(hit.rect.left, it.rect.left),
+          top: Math.min(hit.rect.top, it.rect.top),
+          right: Math.max(hit.rect.right, it.rect.right),
+          bottom: Math.max(hit.rect.bottom, it.rect.bottom),
+          w: Math.max(hit.rect.right, it.rect.right) - Math.min(hit.rect.left, it.rect.left),
+          h: Math.max(hit.rect.bottom, it.rect.bottom) - Math.min(hit.rect.top, it.rect.top),
+        };
+      } else {
+        bands.push({ rect: Object.assign({}, it.rect), items: [it] });
+      }
+    }
+
+    const rows = [];
+    for (const band of bands) {
+      const merged = mergeBand(band.items);
+      if (merged && merged.length) rows.push(...merged);
+    }
+    return rows.length ? rows : null;
+  }
+
   // -------------------------------------------------------------- 找候选
   /**
    * 收集页面上所有"可能是表格"的结构。
@@ -79,10 +229,20 @@
     const out = [];
 
     // 1) 原生 <table>
+    //    先尝试把"左固定列 + 右滚动区"这种被拆开的表拼回一张再参与打分，
+    //    否则只有数值的那一半分数很低，会被旁边的小表抢走。
     const tables = document.querySelectorAll("table");
     for (const t of tables) {
-      const rows = rowsFromTable(t);
-      if (rows.length >= 2) out.push({ kind: "table", el: t, rows });
+      let rows = rowsFromTable(t);
+      let stitched = false;
+      if (rows.length >= 2 && looksLikeValueOnly(rows)) {
+        const merged = stitchSplitTables(t);
+        if (stitchedIsBetter(rows, merged)) {
+          rows = merged;
+          stitched = true;
+        }
+      }
+      if (rows.length >= 2) out.push({ kind: "table", el: t, rows, stitched });
     }
 
     // 2) ARIA 表格（Ant Design / Element UI 常见 role="row"）
@@ -247,13 +407,20 @@
     // scanLimit 原来是 5 —— 页面顶部通常只有标题那几行，够了。
     // 但有些页面（报表、看板）标题占三四行、表头在第 5 行以后，
     // 放宽到 10 跟台账侧保持一致，少一类"页面上读不出表头"。
-    const parsed = ledgerCore.parseRows(picked.cand.rows, { source: "system", scanLimit: 10 });
+    const rows = picked.cand.rows;
+    const stitched = !!picked.cand.stitched;
+    const parsed = ledgerCore.parseRows(rows, { source: "system", scanLimit: 10 });
     const warnings = parsed.warnings.slice();
+    if (stitched) {
+      warnings.push(
+        `页面把这张表拆成了几块（左侧名称列 + 右侧数据区），已按位置拼回一张，共 ${rows.length} 行`
+      );
+    }
 
     // 每列的名字 / 值类型 / 样本值：后面要靠它跟台账的列配对
     const columnMeta =
       parsed.headerIndex >= 0 && GD.columns
-        ? GD.columns.columnMeta(picked.cand.rows, parsed.headerIndex)
+        ? GD.columns.columnMeta(rows, parsed.headerIndex)
         : [];
 
     if (!parsed.orders.length) {
@@ -265,11 +432,12 @@
     return {
       ok: parsed.orders.length > 0,
       orders: parsed.orders,
-      rows: picked.cand.rows,
+      rows,
       candidates: cands.length,
       pagination,
       info: {
         kind: picked.cand.kind,
+        stitched,
         columns: parsed.columns,
         headerIndex: parsed.headerIndex,
         headerTexts: parsed.headerTexts,
@@ -281,7 +449,15 @@
     };
   }
 
-  GD.scan = { readPage, collectCandidates, pickBest, readPagination, scoreRows };
+  GD.scan = {
+    readPage,
+    collectCandidates,
+    pickBest,
+    readPagination,
+    scoreRows,
+    stitchSplitTables,
+    firstColumnMostlyEmpty,
+  };
 
   if (typeof module !== "undefined" && module.exports) module.exports = GD.scan;
 })(typeof globalThis !== "undefined" ? globalThis : this);

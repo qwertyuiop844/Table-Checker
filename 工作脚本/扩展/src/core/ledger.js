@@ -225,6 +225,19 @@
     if (nonEmpty.some((c) => c.length > 16)) return -1;
     if (new Set(nonEmpty).size !== nonEmpty.length) return -1;
 
+    // 一整行全是数字（"1347.78亿 1266.07亿 …"）是数据行，不是表头。
+    // 这条挡的是"页面被拆成两半、第一列丢了"的情况：那时扫描从数据行开始，
+    // 第一行数据会被当成表头，整张表错位，比读不出来更糟。
+    // 例外：这行上面没有任何非空行时放行——真有表头就只写年份的表。
+    const allNumeric = nonEmpty.every((c) => /^[¥$€£]?[\d.,%+\-万亿千百]+$/.test(c));
+    if (allNumeric) {
+      let aboveHasText = false;
+      for (let r = 0; r < i; r++) {
+        if ((rows[r] || []).some((c) => String(c == null ? "" : c).trim())) aboveHasText = true;
+      }
+      if (aboveHasText) return -1;
+    }
+
     const below = [];
     for (let r = i + 1; r < rows.length && below.length < 20; r++) {
       const rr = rows[r] || [];
