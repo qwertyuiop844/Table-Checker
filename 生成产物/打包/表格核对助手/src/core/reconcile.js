@@ -237,6 +237,13 @@
    *                        只能认成"疑似同一条"，必须提示用户改号
    */
   function matchScore(sysO, ledO, cfg) {
+    // 软键是推断出来的名字，相似度不能信：class-name 与 classname 归一化后
+    // 完全一样，可它们是两个属性。软键只认原文完全相同。
+    if (sysO.softKey || ledO.softKey) {
+      const same = String(sysO.orderId || "") === String(ledO.orderId || "");
+      return same ? { score: 1.0, why: "id_exact" } : { score: 0, why: "soft_key_mismatch" };
+    }
+
     const sid = nz.idSimilarity(sysO.orderId, ledO.orderId);
     if (sid >= 0.999) return { score: 1.0, why: "id_exact" };
 
@@ -282,10 +289,14 @@
     const diffs = [];
     let unreadableTotal = 0;
 
+    // 软键（从表格结构推出来的名称列/复合键/行序）只做原文比较：
+    // class-name 与 classname 必须是两条不同记录，不能跟工单号一样归一化。
+    const keyOf = (x) => (x.softKey ? String(x.orderId || "") : nz.normalizeOrderId(x.orderId));
+
     // 台账索引（归一化工单号 → 下标列表，容忍台账里重复录入）
     const index = new Map();
     ledList.forEach((x, i) => {
-      const key = nz.normalizeOrderId(x.orderId);
+      const key = keyOf(x);
       if (!index.has(key)) index.set(key, []);
       index.get(key).push(i);
     });
@@ -294,7 +305,7 @@
 
     // ---- 第一档：归一化后工单号完全相同 ----
     for (const s of sysList) {
-      const key = nz.normalizeOrderId(s.orderId);
+      const key = keyOf(s);
       const candidates = (index.get(key) || []).filter((i) => !usedLedger.has(i));
       if (candidates.length === 0) {
         unmatchedSys.push(s);

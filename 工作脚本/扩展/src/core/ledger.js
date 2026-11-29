@@ -82,10 +82,7 @@
    */
   function detectHeaderRow(rows, scanLimit = 12) {
     const warnings = [];
-    let bestIdx = -1;
-    let bestHits = {};
-    let bestTexts = {};
-    let bestScore = 0;
+    const cands = []; // 每行命中多少语义列名
 
     const limit = Math.min(rows.length, scanLimit);
     for (let i = 0; i < limit; i++) {
@@ -105,27 +102,39 @@
           }
         }
       }
-      if (Object.keys(hits).length > bestScore) {
-        bestIdx = i;
-        bestHits = hits;
-        bestTexts = texts;
-        bestScore = Object.keys(hits).length;
-      }
+      const n = Object.keys(hits).length;
+      if (n > 0) cands.push({ i, hits, texts, n });
     }
 
-    // ---- 第 1 层：认出 2 个及以上，和老版本一致 ----
-    if (bestScore >= 2) {
-      // 编号列可能是「登记号」「资产编号」这类非标准写法，交给 finish() 去推断，
-      // 那里能给出更准确的说明（用哪一列、为什么是它）
-      return finish(bestIdx, bestHits, bestTexts, rows, warnings);
+    // ---- 先过一道"表头必须在数据上面" ----
+    // 用户那份 toolbar API 就踩在这里：最后一行是 `name | 名称 | string`，
+    // "name" 被模糊匹配成 order_id 的 "number"，于是这一行命中 2 个，
+    // 反而压过真正的第 1 行（只命中「说明」1 个）。结果表头取到了最后一行，
+    // 一条数据都读不出来。
+    const withData = cands.filter((c) => hasDataBelow(rows, c.i));
+
+    // ---- 第 1 层：认出 2 个及以上，取最靠上的 ----
+    const strong = withData.filter((c) => c.n >= 2);
+    if (strong.length) {
+      const c = strong[0];
+      return finish(c.i, c.hits, c.texts, rows, warnings);
     }
 
-    // ---- 第 2 层：只认出 1 个，看这行像不像表头 ----
-    if (bestScore === 1 && isHeaderish(rows, bestIdx, limit)) {
+    // ---- 第 2 层：只认出 1 个，看这行像不像表头，同样取最靠上的 ----
+    const one = withData.filter((c) => c.n === 1 && isHeaderish(rows, c.i, limit));
+    if (one.length) {
+      const bestIdx = one[0].i;
       warnings.push(
-        `只认出 1 个列名（「${Object.values(bestTexts)[0]}」），先按第 ${bestIdx + 1} 行当表头试试`
+        `只认出 1 个列名（「${Object.values(one[0].texts)[0]}」），先按第 ${bestIdx + 1} 行当表头试试`
       );
-      return finish(bestIdx, bestHits, bestTexts, rows, warnings);
+      return finish(bestIdx, one[0].hits, one[0].texts, rows, warnings);
+    }
+
+    // 单行表 / 表头就是最后一行：放宽"下面要有数据"这一条再试一次
+    const strongAny = cands.filter((c) => c.n >= 2);
+    if (strongAny.length) {
+      const c = strongAny[0];
+      return finish(c.i, c.hits, c.texts, rows, warnings);
     }
 
     // ---- 第 3 层：纯结构推断 ----
@@ -161,6 +170,14 @@
       "这份表里没认出表头。请确认前 12 行内有列名行，且列名下面是数据。"
     );
     return { headerIndex: -1, columns: {}, headerTexts: {}, warnings, candidates: [] };
+  }
+
+  /** 第 i 行下面还有没有非空行 —— 表头下面必须有数据 */
+  function hasDataBelow(rows, i) {
+    for (let r = i + 1; r < rows.length; r++) {
+      if ((rows[r] || []).some((c) => (c || "").trim())) return true;
+    }
+    return false;
   }
 
   /** 一行"像不像表头"：非空列 >=2、格子都短、数字少、下面还有好几列的行 */
@@ -288,6 +305,7 @@
     let filled = 0;
     let total = 0;
     let lenSum = 0;
+    let num = 0;
     const seen = new Set();
     for (let r = headerIdx + 1; r < rows.length; r++) {
       const row = rows[r] || [];
@@ -297,12 +315,44 @@
       if (!cell) continue;
       filled++;
       lenSum += cell.length;
+      if (/^-?\d+([.,]\d+)?%?$/.test(cell)) num++;
       seen.add(cell);
     }
     return {
       ci,
       filled,
       total,
+      fillRate: total ? filled / total : 0,
+      uniqueRate: filled ? seen.size / filled : 0,
+      avgLen: filled ? lenSum / filled : 0,
+      numRate: filled ? num / filled : 0,
+    };
+  }
+
+  function nameAt(headerTexts, ci) {
+    if (!headerTexts) return "";
+    return headerTexts[ci] || (headerTexts.byIndex && headerTexts.byIndex[ci]) || "";
+  }
+
+  /** 几列拼起来之后的统计，用来判断"复合键"够不够唯一 */
+  function comboStats(rows, headerIdx, cis) {
+    let filled = 0;
+    let total = 0;
+    let lenSum = 0;
+    const seen = new Set();
+    for (let r = headerIdx + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      if (!row.some((c) => (c || "").trim())) continue;
+      total++;
+      const parts = cis.map((ci) => String(row[ci] == null ? "" : row[ci]).trim());
+      if (!parts.some(Boolean)) continue; // 这几列全空，不算一条
+      filled++;
+      // 用 \u0001 当分隔，避免 ("a","bc") 和 ("ab","c") 拼成同一个键
+      const joined = parts.join("\u0001");
+      lenSum += joined.length;
+      seen.add(joined);
+    }
+    return {
       fillRate: total ? filled / total : 0,
       uniqueRate: filled ? seen.size / filled : 0,
       avgLen: filled ? lenSum / filled : 0,
@@ -355,7 +405,74 @@
         candidates,
       };
     }
-    return { ci: -1, name: "", reason: "", candidates };
+
+    // ---- 第三层：单列都不唯一，就拼复合键 ----
+    // 典型的 API 文档表「参数 | 类型 | 默认值 | 说明」：类型那列全是
+    // boolean / string，单看哪一列都有大量重复。但「参数 + 类型」拼起来
+    // 通常就唯一了。用户截图里就是被卡在这一步。
+    const usable = stats
+      .filter((s) => s.fillRate >= 0.6 && s.avgLen > 0 && s.avgLen <= 40)
+      .sort((a, b) => a.ci - b.ci);
+    const combo = [];
+    for (const s of usable) {
+      combo.push(s.ci);
+      const st = comboStats(rows, headerIdx, combo);
+      if (st.fillRate >= 0.8 && st.uniqueRate >= 0.95) {
+        const names = combo.map((ci) => nameAt(headerTexts, ci));
+        return {
+          ci: combo.length === 1 ? combo[0] : combo.slice(),
+          name: names.filter(Boolean).join(" + "),
+          reason:
+            combo.length === 1
+              ? "没有编号列名，但这一列的值几乎每行都不同"
+              : "单看哪一列都有重复，把这几列拼起来才每行不同",
+          candidates,
+        };
+      }
+      if (combo.length >= 3) break;
+    }
+
+    // ---- 第三点五层：实在没有唯一列，就挑"最像名称"的那一列 ----
+    // API 文档、参数表这类，同一个属性会在 Props / Events / Slots 各段
+    // 重复出现（vxe-table 的 toolbar API：size 出现 5 次），属性列唯一率
+    // 只有 0.6~0.7，但它确实是这张表里唯一"像名字"的列。
+    // 按它对齐 + 重复自动编号（size、size#2），比按行序有信息量得多。
+    const namedish = stats
+      .filter(
+        (s) =>
+          s.fillRate >= 0.9 &&
+          s.avgLen > 0 &&
+          s.avgLen <= 20 &&
+          s.uniqueRate >= 0.15 &&
+          s.numRate <= 0.3
+      )
+      .sort(
+        (a, b) =>
+          b.uniqueRate * 2 + b.fillRate + (b.ci === 0 ? 0.5 : 0) -
+          (a.uniqueRate * 2 + a.fillRate + (a.ci === 0 ? 0.5 : 0))
+      );
+    if (namedish.length) {
+      const best = namedish[0];
+      return {
+        ci: best.ci,
+        name: best.name,
+        softKey: true,
+        reason: "没有哪一列完全唯一，按最像名称的这一列对齐，重复的自动编号",
+        candidates,
+      };
+    }
+
+    // ---- 第四层：连名字都挑不出来，按行序 ----
+    // 宁可"按行序对"并明确警告，也好过把整张表读成 0 条 ——
+    // 那样用户只会看到一片空白，连自己的表读没读进去都不知道。
+    return {
+      ci: -1,
+      rowOrder: true,
+      softKey: true,
+      name: "",
+      reason: "这张表没有哪一列（或哪几列）是每行都不同的，只能按行序对齐",
+      candidates,
+    };
   }
 
   /** 统一出口：补上对齐键推断结果 */
@@ -370,21 +487,51 @@
 
     if (keyColumn === undefined) {
       const guess = guessKeyColumn(rows, headerIdx, byIndex, Math.max(row.length, 1));
-      if (guess && guess.ci >= 0) {
+      const cols = guess ? keyColsOf(guess.ci) : [];
+      const rowOrder = !!(guess && guess.rowOrder);
+      if (cols.length || rowOrder) {
         keyColumn = guess.ci;
         keyReason = guess.reason;
-        hits.order_id = guess.ci;
-        texts.order_id = guess.name || byIndex[guess.ci] || "";
-        warnings.push(
-          `按「${texts.order_id || "第" + (guess.ci + 1) + "列"}」这一列对齐（${guess.reason}）`
-        );
-        return { headerIndex: headerIdx, columns: hits, headerTexts, warnings, keyColumn, keyReason, candidates: guess.candidates };
+        // hits.order_id 只留单列口径：复合键时取第一列，行序时给 -1
+        hits.order_id = cols.length ? cols[0] : -1;
+        texts.order_id = guess.name || (cols.length ? byIndex[cols[0]] || "" : "");
+        if (rowOrder) {
+          warnings.push(
+            "这张表没有哪一列（或哪几列）每行都不同，只能按行序对齐；两边行数或顺序不一致时会误报"
+          );
+        } else if (cols.length > 1) {
+          warnings.push(
+            `单列都有重复，改按「${texts.order_id}」这几列拼起来对齐（${guess.reason}）`
+          );
+        } else {
+          warnings.push(
+            `按「${texts.order_id || "第" + (cols[0] + 1) + "列"}」这一列对齐（${guess.reason}）`
+          );
+        }
+        return {
+          headerIndex: headerIdx, columns: hits, headerTexts, warnings,
+          keyColumn, keyReason, keyCols: cols, rowOrder,
+          softKey: !!guess.softKey, candidates: guess.candidates,
+        };
       }
       warnings.push("找不到可以用来对齐的列（需要一列每行都不同，比如编号）");
-      return { headerIndex: headerIdx, columns: hits, headerTexts, warnings, keyColumn: -1, keyReason: "", candidates: guess ? guess.candidates : [] };
+      return {
+        headerIndex: headerIdx, columns: hits, headerTexts, warnings,
+        keyColumn: -1, keyReason: "", keyCols: [], rowOrder: false,
+        candidates: guess ? guess.candidates : [],
+      };
     }
 
-    return { headerIndex: headerIdx, columns: hits, headerTexts, warnings, keyColumn, keyReason, candidates: [] };
+    return {
+      headerIndex: headerIdx, columns: hits, headerTexts, warnings,
+      keyColumn, keyReason, keyCols: keyColsOf(keyColumn), rowOrder: false, candidates: [],
+    };
+  }
+
+  /** 键的三种形态统一成"列下标数组"：单列 / 复合 / 行序（空数组） */
+  function keyColsOf(spec) {
+    if (Array.isArray(spec)) return spec.filter((n) => Number.isInteger(n) && n >= 0);
+    return Number.isInteger(spec) && spec >= 0 ? [spec] : [];
   }
 
 
@@ -406,9 +553,14 @@
     const headerIdx = head.headerIndex;
     const orders = [];
     const keyCi = head.keyColumn;
-    const keyName =
-      keyCi >= 0 && head.headerTexts && head.headerTexts.byIndex
-        ? head.headerTexts.byIndex[keyCi] || ""
+    const keyCols = head.keyCols || keyColsOf(keyCi);
+    const rowOrder = !!head.rowOrder;
+    const byIndex = (head.headerTexts && head.headerTexts.byIndex) || {};
+    const keyName = keyCols.length
+      ? keyCols.map((ci) => byIndex[ci] || "").filter(Boolean).join(" + ") ||
+        keyCols.map((ci) => "第" + (ci + 1) + "列").join(" + ")
+      : rowOrder
+        ? "行序"
         : "";
 
     const base = {
@@ -418,14 +570,19 @@
       warnings,
       keyColumn: keyCi,
       keyColumnName: keyName,
+      keyCols,
+      rowOrder,
+      softKey: !!head.softKey,
       candidates: head.candidates || [],
     };
 
-    if (headerIdx < 0 || keyCi === undefined || keyCi < 0) {
-      return Object.assign({ orders }, base);
-    }
+    if (headerIdx < 0) return Object.assign({ orders }, base);
+    if (!keyCols.length && !rowOrder) return Object.assign({ orders }, base);
 
     const seen = {};
+    const dupSeq = {}; // 软键重复时的编号计数器
+    const dupNames = []; // 收集重复的键名，最后汇总成一条提示
+    const softKey = !!head.softKey;
     const colCount = head.headerTexts && head.headerTexts.byIndex
       ? Object.keys(head.headerTexts.byIndex).length
       : 0;
@@ -451,11 +608,37 @@
         return (row[ci] || "").trim();
       };
 
-      const rawId = pick("order_id");
-      const orderId = nz.normalizeOrderId(rawId);
+      // 对齐键有三种形态：单列（走 OCR 归一化）/ 复合列 / 行序
+      let rawId;
+      let orderId;
+      if (keyCols.length > 1) {
+        // 复合键不归一化：这几列是"名字 + 类型"这种组合，
+        // 套用工单号的形近字映射只会把正常文字搅乱
+        rawId = keyCols
+          .map((ci) => String(row[ci] == null ? "" : row[ci]).trim())
+          .filter(Boolean)
+          .join(" · ");
+        orderId = rawId;
+      } else if (keyCols.length === 1) {
+        rawId = String(row[keyCols[0]] == null ? "" : row[keyCols[0]]).trim();
+        // 软键不是工单号：class-name 和 classname 是两个不同属性，
+        // 套用工单号的大小写/连字符归一化会把它们撞成一个。
+        orderId = softKey ? rawId : nz.normalizeOrderId(rawId);
+      } else {
+        rawId = String(excelRow);
+        orderId = "@" + excelRow;
+      }
       if (!orderId) continue;
 
-      if (seen[orderId] !== undefined) {
+      if (seen[orderId] !== undefined && softKey) {
+        // 软键（名称列 / 复合键 / 行序）本来就允许重复：vxe-table 的 size
+        // 在 Props、Events、Slots 各段都出现一次，一共 5 个。给后来的加序号，
+        // 报告里能分清是哪一个，reconcile 也能按出现顺序各配各的。
+        if (dupNames.length < 3 && !dupNames.includes(orderId)) dupNames.push(orderId);
+        dupSeq[orderId] = (dupSeq[orderId] || 1) + 1;
+        orderId = `${orderId}#${dupSeq[orderId]}`;
+        seen[orderId] = excelRow;
+      } else if (seen[orderId] !== undefined) {
         warnings.push(
           `台账第${excelRow}行与第${seen[orderId]}行的工单号重复（${rawId}），核对时按两条处理`
         );
@@ -473,7 +656,7 @@
         // cells 的下标与表头一一对应，配合 columns.pairColumns 就能比任意列。
         cells: (row || []).map((c) => String(c == null ? "" : c).trim()),
         raw: {
-          order_id: pick("order_id"),
+          order_id: rawId,
           phone: pick("phone"),
           subject: pick("subject"),
           owner: pick("owner"),
@@ -481,6 +664,9 @@
         },
         source,
         rowIndex: excelRow,
+        // 软键：键是从表格结构推出来的（名称列 / 复合 / 行序），不是真编号。
+        // 比对时不能对它做工单号那套归一化与形近字匹配。
+        softKey,
         confidence: 1.0,
       });
     }
@@ -488,6 +674,12 @@
     if (groupRows.length) {
       warnings.push(
         `跳过 ${groupRows.length} 行分段小标题（如第 ${groupRows.slice(0, 3).join("、")} 行），它们不是数据`
+      );
+    }
+
+    if (dupNames.length) {
+      warnings.push(
+        `「${keyName}」里有重复值（如 ${dupNames.join("、")}），已自动编号 #2、#3…，按出现顺序配对`
       );
     }
 

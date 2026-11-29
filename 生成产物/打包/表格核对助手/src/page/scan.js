@@ -316,7 +316,8 @@
     if (head.headerIndex >= 0) {
       score += 6;
       score += Object.keys(head.columns || {}).length * 12;
-      if (head.keyColumn >= 0) score += 12;
+      // 有对齐键（单列 / 复合 / 行序）都算"像个能核对的表"
+      if ((head.keyCols && head.keyCols.length) || head.rowOrder || head.keyColumn >= 0) score += 12;
     }
     score += Math.min(rows.length, 40) * 0.5;
     return score;
