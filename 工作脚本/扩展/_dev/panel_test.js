@@ -95,7 +95,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ---------- 3. 拖动标题栏 ----------
   const hdPt = await ev(`(()=>{const r=${sr(".hd")}.getBoundingClientRect();
     return {x:Math.round(r.left+40), y:Math.round(r.top+r.height/2)};})()`);
-  const DX = -420;
+  // 小视口时面板会被正确夹在屏幕内；测试按当前可用空间计算拖动距离。
+  const DX = -Math.min(420, Math.max(40, hdPt.x - 20));
   const DY = 120;
   for (const type of ["mouseMoved", "mousePressed"]) {
     await p.send("Input.dispatchMouseEvent", { type, x: hdPt.x, y: hdPt.y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });

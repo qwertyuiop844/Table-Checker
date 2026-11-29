@@ -215,10 +215,22 @@
   /**
    * 把状态措辞映射到等价组的规范名，不在表里就返回归一化文本本身。
    *
-   * 必须先全表精确匹配，再做模糊纠错。踩过的坑：边遍历边模糊时，
-   * "待处理"会先撞上"处理中"（两者只差一个字，相似度 0.667），
-   * 于是"还没办"被当成"正在办"，台账状态就被判成已同步。
+   * 第一轮只认精确同义词。第二轮只容忍“明确的 OCR 形近字”，
+   * 不再用相似度 >=0.66 任意放行：那会把「已办理」和「已办结」
+   * （只差一个字）硬认成同一个状态，用户以为已办结，实际还在办。
+   *
+   * 这就是产品铁律“宁可少报，不可乱报”：OCR 无法确定时，宁可报一条
+   * 待确认，也不能把未办结悄悄当成已办结。
    */
+  const STATUS_CONFUSABLE = [
+    "提堤", "理埋", "结洁", "已己", "待持", "处外", "中申", "办为", "交郊", "结给",
+  ];
+
+  function isStatusOcrPair(a, b) {
+    if (a === b) return true;
+    return STATUS_CONFUSABLE.some((p) => p.includes(a) && p.includes(b));
+  }
+
   function canonicalStatus(s, equivalence) {
     const t = normalizeText(s);
     if (!t) return "";
@@ -230,14 +242,19 @@
         if (t === normalizeText(v)) return canon;
       }
     }
-    // 第二轮：容错（错一个字）。两个约束缺一不可：
-    //   ① 首字必须相同——中文状态词的语义几乎全在首字上（已/待/在/办/处）
-    //   ② 相似度 >= 0.66——三字词错一个字正好 0.667
+    // 第二轮：只允许一个字符的 OCR 形近误认。
     for (const canon of Object.keys(table)) {
       for (const v of table[canon]) {
         const nv = normalizeText(v);
-        if (!nv || t.length !== nv.length || t[0] !== nv[0]) continue;
-        if ((2 * lcsLength(t, nv)) / (t.length + nv.length) >= 0.66) return canon;
+        if (!nv || t.length !== nv.length) continue;
+        let diff = -1;
+        let bad = false;
+        for (let i = 0; i < t.length; i++) {
+          if (t[i] === nv[i]) continue;
+          if (diff >= 0) { bad = true; break; }
+          diff = i;
+        }
+        if (!bad && diff >= 0 && isStatusOcrPair(t[diff], nv[diff])) return canon;
       }
     }
     return t;

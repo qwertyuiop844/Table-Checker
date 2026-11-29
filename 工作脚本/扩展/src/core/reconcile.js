@@ -174,7 +174,9 @@
     const deltas = [];
     const unreadable = [];
 
-    if (pairs && pairs.length) {
+    // 空数组代表“这是通用模式，但一列都没配上”，必须真的不比。
+    // 不能退回老四字段，否则两张毫不相关的表也会悄悄比状态/负责人。
+    if (Array.isArray(pairs)) {
       const cols = GD.columns;
       for (const p of pairs) {
         if (p.role) {

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>翻页与左右滑动测试</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 20px; background: #f3f5f8; }
+  .wrap { max-width: 980px; margin: 0 auto; background: #fff; padding: 18px; border-radius: 10px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .scroll { overflow-x: auto; border: 1px solid #dde2ea; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; }
+  th, td { padding: 10px; border: 1px solid #dde2ea; text-align: left; }
+  th { background: #f6f8fb; }
+  .bar { display: flex; gap: 10px; margin-top: 14px; }
+  button { padding: 6px 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>翻页 / 左右滑动测试表</h1>
+  <div class="scroll" id="scroller">
+    <table id="grid">
+      <thead><tr id="head"></tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
+  <div class="pager">第 <b id="curPage">1</b>/<b id="pages">2</b> 页</div>
+  <div class="bar">
+    <button id="prev">上一页</button>
+    <button id="next">下一页</button>
+    <button id="toggle">左右滑动</button>
+  </div>
+</div>
+<script>
+  const DATA = [
+    ["A001", "甲", "10", "100"],
+    ["A001", "乙", "20", "200"],
+    ["A002", "丙", "30", "300"],
+    ["A003", "丁", "40", "400"],
+    ["A004", "戊", "50", "500"],
+  ];
+  const PAGES = [DATA.slice(0, 3), DATA.slice(3)];
+  let page = 0;
+  let wide = false;
+
+  function render() {
+    const cols = wide ? ["编号", "名称", "单价"] : ["编号", "名称", "数量"];
+    document.getElementById("curPage").textContent = page + 1;
+    document.getElementById("pages").textContent = PAGES.length;
+    document.getElementById("head").innerHTML = cols.map((c) => `<th>${c}</th>`).join("");
+    document.getElementById("body").innerHTML = PAGES[page].map((r) => {
+      const vals = wide ? [r[0], r[1], r[3]] : [r[0], r[1], r[2]];
+      return `<tr>${vals.map((v) => `<td>${v}</td>`).join("")}</tr>`;
+    }).join("");
+  }
+
+  document.getElementById("prev").onclick = () => { if (page > 0) { page--; render(); } };
+  document.getElementById("next").onclick = () => { if (page < PAGES.length - 1) { page++; render(); } };
+  document.getElementById("toggle").onclick = () => {
+    wide = !wide;
+    render();
+    const s = document.getElementById("scroller");
+    s.scrollLeft = wide ? s.scrollWidth : 0;
+    s.dispatchEvent(new Event("scroll"));
+  };
+  render();
+</script>
+</body>
+</html>

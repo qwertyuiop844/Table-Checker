@@ -511,7 +511,10 @@
         return {
           headerIndex: headerIdx, columns: hits, headerTexts, warnings,
           keyColumn, keyReason, keyCols: cols, rowOrder,
-          softKey: !!guess.softKey, candidates: guess.candidates,
+          // 复合键也是推断出来的“结构键”，不是真编号；后续必须原文比较，
+          // 否则 class-name+string 和 classname+string 会被工单号规则撞成一个。
+          softKey: !!guess.softKey || cols.length > 1 || rowOrder,
+          candidates: guess.candidates,
         };
       }
       warnings.push("找不到可以用来对齐的列（需要一列每行都不同，比如编号）");
@@ -583,6 +586,7 @@
     const dupSeq = {}; // 软键重复时的编号计数器
     const dupNames = []; // 收集重复的键名，最后汇总成一条提示
     const softKey = !!head.softKey;
+    let rowSeq = 0; // 行序键按“第几条数据”编号，不按 Excel 物理行号
     const colCount = head.headerTexts && head.headerTexts.byIndex
       ? Object.keys(head.headerTexts.byIndex).length
       : 0;
@@ -625,8 +629,12 @@
         // 套用工单号的大小写/连字符归一化会把它们撞成一个。
         orderId = softKey ? rawId : nz.normalizeOrderId(rawId);
       } else {
-        rawId = String(excelRow);
-        orderId = "@" + excelRow;
+        // 行序对齐必须从“第一条数据”开始数，不能直接用 Excel 物理行号。
+        // 两边标题/说明行数不同很常见，用物理行号会出现台账 @4 对页面 @2、
+        // 明明有数据却一条都对不上的情况。
+        rowSeq++;
+        rawId = String(rowSeq);
+        orderId = "@" + rowSeq;
       }
       if (!orderId) continue;
 

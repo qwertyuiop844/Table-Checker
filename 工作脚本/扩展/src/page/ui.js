@@ -75,8 +75,8 @@
       width: 424px;
       /* 底下留出一截空白：右下角通常是系统的「下一页 / 保存」按钮，
          面板一旦贴到屏底就会把它们压住，用户点不到也就翻不了页。
-         120px 是实测下来能稳稳让开的位置。 */
-      max-height: calc(100vh - 120px);
+         同时最多只占视口 70%，内容多了在面板内部滚动。 */
+      max-height: min(720px, 70vh);
       background: #fff; border: 1px solid var(--line); border-radius: 12px;
       box-shadow: 0 10px 40px rgba(0,0,0,.16);
       display: none; flex-direction: column; overflow: hidden;
@@ -315,7 +315,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.3.3"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.3.4"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -329,7 +329,9 @@
     const rowPage = el("div", "row");
     const lblPage = el("div", "v empty", "尚未识别");
     const btnRescan = el("button", "mini-btn", "重新识别");
-    rowPage.append(el("div", "k", "本页"), lblPage, btnRescan);
+    const btnReset = el("button", "mini-btn", "清空");
+    btnReset.title = "清空本轮已识别记录，换筛选或换表时用";
+    rowPage.append(el("div", "k", "本页"), lblPage, btnReset, btnRescan);
 
     // 比对列行：告诉用户"这次到底比了哪几列"，配错了能看出
     const rowCmp = el("div", "row");
@@ -548,6 +550,7 @@
     });
     btnPick.addEventListener("click", () => h.onPickLedger && h.onPickLedger());
     btnRescan.addEventListener("click", () => h.onRescan && h.onRescan());
+    btnReset.addEventListener("click", () => h.onReset && h.onReset());
     btnRun.addEventListener("click", () => h.onRun && h.onRun());
     btnFinalize.addEventListener("click", () => h.onFinalize && h.onFinalize());
     btnExport.addEventListener("click", () => h.onExport && h.onExport());
