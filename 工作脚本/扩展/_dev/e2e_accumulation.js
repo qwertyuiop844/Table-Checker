@@ -56,14 +56,16 @@ const ok = (msg, cond, extra) => {
     }
     throw new Error("等待超时：" + label);
   };
-  const clickText = async (selector, label) => {
+  const clickText = async (selector, labels) => {
+    const wanted = Array.isArray(labels) ? labels : [labels];
     const pt = await ev(`(() => {
-      const b = Array.from(${root}.querySelectorAll(${JSON.stringify(selector)})).find(x => x.textContent.trim() === ${JSON.stringify(label)});
+      const wanted = ${JSON.stringify(wanted)};
+      const b = Array.from(${root}.querySelectorAll(${JSON.stringify(selector)})).find(x => wanted.includes(x.textContent.trim()));
       if (!b) return null;
       const r = b.getBoundingClientRect();
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`);
-    if (!pt) throw new Error("找不到按钮：" + label);
+    if (!pt) throw new Error("找不到按钮：" + wanted.join(" / "));
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
       await p.send("Input.dispatchMouseEvent", {
         type, x: pt.x, y: pt.y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1,
@@ -76,7 +78,7 @@ const ok = (msg, cond, extra) => {
 
   // 通过真实文件选择框载入台账
   const chooser = p.waitFor("Page.fileChooserOpened", 8000);
-  await clickText(".mini-btn", "选择台账");
+  await clickText(".mini-btn", ["选择台账", "换一个"]);
   const opened = await chooser.catch(() => null);
   if (!opened) throw new Error("没有拦截到文件选择框");
   await p.send("DOM.setFileInputFiles", { files: [LEDGER], backendNodeId: opened.backendNodeId });

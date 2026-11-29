@@ -16,6 +16,7 @@ const FILES = [
   "src/core/columns.js",
   "src/core/session.js",
   "src/core/reconcile.js",
+  "src/core/diagnose.js",
   "src/core/report.js",
   "src/page/scan.js",
   "src/page/ui.js",

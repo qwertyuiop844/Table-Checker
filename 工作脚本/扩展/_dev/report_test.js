@@ -16,6 +16,7 @@ require("../src/core/normalize.js");
 const xlsx = require("../src/core/xlsx.js");
 const ledger = require("../src/core/ledger.js");
 const recon = require("../src/core/reconcile.js");
+const diagnose = require("../src/core/diagnose.js");
 const report = require("../src/core/report.js");
 
 const HERE = __dirname;
@@ -37,6 +38,14 @@ function toArrayBuffer(buf) {
   const result = recon.reconcile(expected.system_orders, parsed.orders, {
     ledgerPath: "台账_模拟.xlsx",
     ledgerSheet: wb.sheets[0].name,
+  });
+
+  result.aiDiagnosis = diagnose.diagnose(result, {
+    session: new Map(result.systemOrders.map((o) => [o.orderId, o])),
+    systemMeta: [],
+    warnings: result.warnings,
+    rounds: 1,
+    finalized: true,
   });
 
   const bytes = await report.buildBytes(result, { ledgerName: "台账_模拟.xlsx" });

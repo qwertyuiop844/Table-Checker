@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "表格核对助手",
-  "version": "0.3.4",
-  "description": "读取当前页面上的表格，与你自己的 Excel 逐条比对：哪些只在一侧、哪几列对不上。任意表格都能用，不限工单。全程本地运行，不联网、不改页面。",
+  "version": "0.4.0",
+  "description": "读取当前页面上的表格，与你自己的 Excel 逐条比对，并用本地可解释 AI 诊断提示误报风险、列配对和下一步动作。任意表格都能用，全程本地运行，不联网、不改页面。",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",

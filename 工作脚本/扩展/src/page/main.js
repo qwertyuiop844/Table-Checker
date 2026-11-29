@@ -24,6 +24,7 @@
   const POS_KEY = "panel_pos";
   const BALL_KEY = "ball_pos";
   const HINT_KEY = "hint_drag_shown";
+  const AI_FEEDBACK_KEY = "ai_feedback_log";
   const MUTATION_DEBOUNCE_MS = 700;
 
   const state = {
@@ -39,6 +40,8 @@
     sysMeta: [],         // 累积列的元信息（横向滑动后也不会丢列）
     sysKey: -1,          // 累积表里的对齐键列，配对时排除
     layoutMeta: [],       // 当前表的规范列布局
+    tableEl: null,         // 本轮锁定的表格元素，翻页/横滑时优先继续读它
+    tableHeaders: [],      // 本轮锁定表的表头，元素被重绘时按表头找回同一张表
     sysSig: "",          // 页面列名指纹：换了表就作废手动配对
     forcedPairs: null,   // 用户手动指定的 [{sysCi, ledCi}]，null = 全自动
     pageWarnings: [],    // 上一次扫描的提示，手动重算时要一并带上
@@ -69,6 +72,49 @@
 
   function toast(msg) {
     if (state.ui) state.ui.toast(msg);
+  }
+
+  /** 给一次核对结果附加本地 AI 质量诊断，不发网络请求 */
+  function attachDiagnosis(result) {
+    if (!result || !GD.diagnose || !GD.diagnose.diagnose) return null;
+    const diagnosis = GD.diagnose.diagnose(result, {
+      session: state.session,
+      systemMeta: state.sysMeta,
+      warnings: state.pageWarnings,
+      rounds: state.rounds,
+      finalized: state.finalized,
+      forcedPairs: Boolean(state.forcedPairs),
+    });
+    result.aiDiagnosis = diagnosis;
+    return diagnosis;
+  }
+
+  /** 用户对 AI 诊断的“准确/误报”反馈只存本机，用于后续评估模型 */
+  async function saveAiFeedback(payload) {
+    if (!payload || !payload.diagnosis) return;
+    const d = payload.diagnosis;
+    const entry = {
+      at: new Date().toISOString(),
+      verdict: payload.verdict || "unknown",
+      ledger: state.ledger ? state.ledger.name : "",
+      score: d.score,
+      level: d.level,
+      reasonCodes: (d.reasons || []).map((x) => x.code),
+      metrics: d.metrics,
+      rounds: state.rounds,
+      finalized: state.finalized,
+    };
+    try {
+      const got = await chrome.storage.local.get(AI_FEEDBACK_KEY);
+      const list = Array.isArray(got && got[AI_FEEDBACK_KEY]) ? got[AI_FEEDBACK_KEY] : [];
+      list.push(entry);
+      while (list.length > 100) list.shift();
+      await chrome.storage.local.set({ [AI_FEEDBACK_KEY]: list });
+      toast("已记录这次反馈，只保存在本机");
+    } catch (e) {
+      console.warn("[表格核对助手] AI 反馈保存失败：", e && e.message);
+      toast("反馈保存失败，但不影响本次核对");
+    }
   }
 
   // ------------------------------------------------------------ 台账
@@ -127,6 +173,8 @@
     state.finalized = false;
     state.lastPageSig = "";
     state.layoutMeta = [];
+    state.tableEl = null;
+    state.tableHeaders = [];
     state.result = null;
     // 换了台账 → 列号的含义全变了，手动配对必须作废，否则会安静地比错列
     state.forcedPairs = null;
@@ -255,9 +303,10 @@
   }
 
   function scanCurrentPage() {
-    const page = GD.scan.readPage();
+    const page = GD.scan.readPage({ preferEl: state.tableEl, preferHeaders: state.tableHeaders });
     if (!page.ok) {
       state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
+      if (page.info.tableChanged) toast("当前屏找不到刚才那张表，本屏没有累计");
       return null;
     }
     if (!GD.session) throw new Error("记录累积模块没有加载");
@@ -265,6 +314,18 @@
     // 页面数据先并入“规范列布局”。左右滑动时 DOM 可能只给出一部分列，
     // 同名列会回到原位置，新列追加到右边；同一条记录的不同列因此能拼回一行。
     const pageMeta = page.info.columnMeta || [];
+    // 横向滚动后如果表头没有读进来，页面会把第一条数据当表头，
+    // 列名就会变成「1347.78亿」这种数值。此时宁可本屏不累计，
+    // 也不能把同一张表错位后再加一遍。
+    const suspiciousCols = pageMeta.filter((c) => GD.ledger.isSuspiciousHeaderCell(c.name));
+    if (suspiciousCols.length >= 2) {
+      const msg = "这一屏没有读到可靠表头（列名像数据值）。请滚到看得见列名的位置再识别；这一屏没有计入。";
+      state.ui.setPage("表头不可靠，本次未累计", "empty");
+      toast(msg);
+      return null;
+    }
+    state.tableEl = page.info.el || state.tableEl;
+    state.tableHeaders = pageMeta.map((c) => c.name).filter(Boolean);
     const layout = GD.session.mergeLayout(state.layoutMeta, pageMeta);
     state.layoutMeta = layout.meta;
     const alignedOrders = page.orders.map((o) =>
@@ -401,8 +462,9 @@
     for (const w of state.pageWarnings || []) {
       if (!result.warnings.includes(w)) result.warnings.push(w);
     }
+    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: state.finalized });
+    state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
   }
 
   function updateCompareLine(info) {
@@ -465,8 +527,9 @@
         if (!result.warnings.includes(w)) result.warnings.push(w);
       }
 
+      const diagnosis = attachDiagnosis(result);
       state.result = result;
-      state.ui.renderResult(result, { finalized: state.finalized });
+      state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
       if (o.toast !== false) {
         toast(`核对完成，发现 ${result.diffs.length} 处差异`);
       }
@@ -506,8 +569,9 @@
       systemHeaders: state.sysHeaders || [],
       ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
     });
+    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: true });
+    state.ui.renderResult(result, { finalized: true, diagnosis });
     toast(result.diffs.length ? `共 ${result.diffs.length} 处差异` : "全部对得上");
   }
 
@@ -525,6 +589,8 @@
     state.sysSig = "";
     state.forcedPairs = null;
     state.layoutMeta = [];
+    state.tableEl = null;
+    state.tableHeaders = [];
     state.pageWarnings = [];
 
     if (state.ui) {
@@ -557,7 +623,7 @@
       return false;
     };
 
-    function scheduleAutoCheck() {
+    function scheduleAutoCheck(retry = 1) {
       clearTimeout(state.debounceTimer);
       state.debounceTimer = setTimeout(() => {
         if (!state.watch || !state.ledger) return;
@@ -567,7 +633,11 @@
           return;
         }
         const scanned = scanCurrentPage();
-        if (!scanned) return;
+        if (!scanned) {
+          // 横滑/翻页时 DOM 可能先渲染出半张表，稍后再给一次机会。
+          if (retry > 0) scheduleAutoCheck(retry - 1);
+          return;
+        }
         // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
         if (scanned.sameAsLast && scanned.added === 0) return;
         runCheck({ toast: false, scanned });
@@ -631,6 +701,7 @@
           state.forcedPairs = pairs && pairs.length ? pairs : null;
           refreshPairs(true);
         },
+        onAiFeedback: saveAiFeedback,
         onPairsReset: () => {
           state.forcedPairs = null;
           refreshPairs(true);

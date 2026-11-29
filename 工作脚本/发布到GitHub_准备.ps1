@@ -4,6 +4,8 @@ $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $temp = Join-Path $root ("工作脚本\.publish_" + $stamp)
 & git clone --no-hardlinks --quiet $root $temp
 if ($LASTEXITCODE -ne 0) { throw "git clone 失败" }
+Push-Location $temp
+try { & git remote set-url origin "https://github.com/qwertyuiop844/Table-Checker.git" } finally { Pop-Location }
 Push-Location $root
 try {
   $changed = @(& git -c core.quotepath=false diff --name-only HEAD)
@@ -29,4 +31,3 @@ try {
   $forbidden = & git -c core.quotepath=false diff --cached --name-only | Where-Object { $_ -match '(^|/)(HANDOFF\.md|profile[^/]*/|toolbar API|表头冻结\+左右滑动翻页\+全部)' }
   if ($forbidden) { Write-Output "FORBIDDEN="; $forbidden } else { Write-Output "none" }
 } finally { Pop-Location }
-

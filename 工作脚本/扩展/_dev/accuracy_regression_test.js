@@ -20,6 +20,8 @@ const columns = require("../src/core/columns.js");
 const reconcile = require("../src/core/reconcile.js");
 const session = require("../src/core/session.js");
 const norm = require("../src/core/normalize.js");
+const diagnose = require("../src/core/diagnose.js");
+const scan = require("../src/page/scan.js");
 
 let pass = 0;
 const ok = (msg, cond, extra) => {
@@ -190,5 +192,88 @@ console.log("\n[8] 重复编号在横滑补列后也不能复制成新记录");
   const vals = Array.from(m.values()).map((o) => o.cells.join(","));
   ok("第一条保存了数量和单价", vals.includes("A,甲,10,100"), vals.join(" / "));
   ok("第二条保存了数量和单价", vals.includes("A,乙,20,200"), vals.join(" / "));
+}
+console.log("\n[9] 横向滚动后没有表头，不能把第一条数据当列名");
+{
+  const bad = [
+    ["归母净利润(元)", "1347.78亿", "1266.07亿", "856.65亿", "1110.08亿"],
+    ["扣非净利润(元)", "1437.73亿", "1173.92亿", "862.40亿", "841.63亿"],
+    ["营业总收入(元)", "1.05万亿", "1.03万亿", "9137.89亿", "8803.55亿"],
+  ];
+  const r = ledger.parseRows(bad, { source: "system" });
+  ok("数据行不会被当成表头", r.headerIndex === -1, r.headerIndex);
+  ok("不会产出错位记录（避免 21 条变 41 条）", r.orders.length === 0, r.orders.length);
+  ok("金额列名会被标记为可疑", ledger.isSuspiciousHeaderCell("1347.78亿"));
+  ok("年份列名仍被允许", !ledger.isSuspiciousHeaderCell("2025"));
+
+  const good = [
+    ["科目\\年度", "2025", "2024", "2023"],
+    ["归母净利润(元)", "1347.78亿", "1266.07亿", "856.65亿"],
+    ["扣非净利润(元)", "1437.73亿", "1173.92亿", "862.40亿"],
+    ["营业总收入(元)", "1.05万亿", "1.03万亿", "9137.89亿"],
+  ];
+  const g = ledger.parseRows(good, { source: "system" });
+  ok("有真实年份表头时仍能正常读入", g.headerIndex === 0 && g.orders.length === 3,
+    `${g.headerIndex}/${g.orders.length}`);
+}
+
+console.log("\n[10] AI 质量诊断能识别“186 条差异”这类高误报结果");
+{
+  const fakeResult = {
+    stats: {
+      systemCount: 41, ledgerCount: 21, matchedCount: 20,
+      fieldMismatch: 165, missingInLedger: 21, pendingMissingInSystem: 1,
+    },
+    diffs: Array.from({ length: 186 }, () => ({})),
+    columnPairs: Array.from({ length: 23 }, () => ({ how: "表头相同" })),
+    columnInfo: { sysOnly: Array.from({ length: 23 }, () => ({ name: "1347.78亿" })), ledOnly: [] },
+    warnings: [],
+  };
+  const meta = Array.from({ length: 48 }, (_, i) => ({
+    name: i < 24 ? (i === 0 ? "科目\\年度" : "2025") : "1347.78亿",
+  }));
+  const d = diagnose.diagnose(fakeResult, { systemMeta: meta, rounds: 2, finalized: false });
+  ok("高误报结果给低可信度", d.score < 40, d.score);
+  ok("能指出数值列名风险", d.reasons.some((r) => r.code === "header_value_columns"));
+  ok("能指出条数差风险", d.reasons.some((r) => r.code === "count_gap"));
+  ok("会明确告诉用户先别改台账", d.actions.some((a) => a.includes("清空")));
+
+  const clean = {
+    stats: { systemCount: 21, ledgerCount: 21, matchedCount: 21, fieldMismatch: 0, missingInLedger: 0, pendingMissingInSystem: 0 },
+    diffs: [], columnPairs: Array.from({ length: 23 }, () => ({ how: "表头相同" })),
+    columnInfo: { sysOnly: [], ledOnly: [] }, warnings: [],
+  };
+  const dc = diagnose.diagnose(clean, { systemMeta: meta.slice(0, 24), rounds: 1, finalized: true });
+  ok("干净结果给高可信度", dc.score >= 85, dc.score);
+}
+console.log("\n[11] 横滑后不能从主财务表切到旁边的小表");
+{
+  const mainRows = [
+    ["科目\\年度", "2025", "2024", "2023"],
+    ["归母净利润(元)", "1347.78亿", "1266.07亿", "856.65亿"],
+    ["扣非净利润(元)", "1437.73亿", "1173.92亿", "862.40亿"],
+  ];
+  const decoyRows = [
+    ["科目", "金额"],
+    ["流动资产", "2696.47亿元"],
+    ["无形资产", "85.22亿元"],
+  ];
+  const cands = [
+    { kind: "table", el: { tagName: "TABLE" }, rows: decoyRows },
+    { kind: "table", el: { tagName: "TABLE" }, rows: mainRows },
+  ];
+  const picked = scan.pickPreferred(cands, null, ["科目\\年度", "2025", "2024", "2023"]);
+  ok("优先找回表头一致的主表", picked && picked.cand.rows[0][0] === "科目\\年度",
+    picked && picked.cand.rows[0][0]);
+  ok("旁边的小表不会被误选", picked && picked.cand.rows[1][0] === "归母净利润(元)");
+
+  const sameEl = { tagName: "TABLE" };
+  const bodyCand = [{ kind: "table", el: sameEl, rows: [
+    ["归母净利润(元)", "1347.78亿", "1266.07亿", "856.65亿"],
+    ["扣非净利润(元)", "1437.73亿", "1173.92亿", "862.40亿"],
+  ] }];
+  const synth = scan.pickPreferred(bodyCand, sameEl, ["科目\\年度", "2025", "2024", "2023"]);
+  ok("主表只剩表体时，可按上一屏表头恢复", synth && synth.synthesizeHeader === true,
+    JSON.stringify(synth));
 }
 console.log(`\n${process.exitCode ? "✗ 有用例失败" : "✓"} 准确性回归 ${pass} 项全部通过`);
