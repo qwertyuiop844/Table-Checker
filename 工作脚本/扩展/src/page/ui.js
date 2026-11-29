@@ -223,6 +223,38 @@
       white-space: nowrap; max-width: 80vw; overflow: hidden; text-overflow: ellipsis;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ---------------- 手动调列 ---------------- */
+    /* 自动配对是猜的，猜错必须有条"人说了算"的路。
+       这块只在用户点「调整」时展开，平时不占地方。 */
+    .pairbox {
+      display: none; border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px; margin: -2px 0 8px; background: #fff;
+    }
+    .pairbox.open { display: block; }
+    .pairbox .ph {
+      display: flex; align-items: center; gap: 6px; margin-bottom: 6px;
+      font-size: 12px; color: var(--muted);
+    }
+    .pairbox .ph .t { flex: 1; min-width: 0; }
+    .pairbox .plist { max-height: 210px; overflow-y: auto; overflow-x: hidden; }
+    .pairbox .plist::-webkit-scrollbar { width: 6px; }
+    .pairbox .plist::-webkit-scrollbar-thumb { background: #d5d8dd; border-radius: 3px; }
+    .pairbox .pr { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+    .pairbox select {
+      flex: 1; min-width: 0; height: 26px; padding: 0 4px;
+      font-size: 12px; border: 1px solid #c9cdd4; border-radius: 6px;
+      background: #fff; color: #1f2329;
+    }
+    .pairbox select:hover { border-color: var(--brand); }
+    .pairbox .rm {
+      flex: none; width: 22px; height: 26px; border: 0; background: transparent;
+      color: var(--faint); font-size: 14px; line-height: 1; cursor: pointer;
+    }
+    .pairbox .rm:hover { color: var(--danger); }
+    .pairbox .pf { display: flex; gap: 8px; margin-top: 2px; }
+    .pairbox .note { font-size: 11.5px; color: var(--faint); line-height: 1.5; margin-top: 4px; }
+    .pairbox .none { font-size: 12px; color: var(--faint); padding: 2px 0 4px; }
   `;
 
   const EMPTY_GUIDE = `
@@ -283,7 +315,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.3.2"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.3.3"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -302,7 +334,22 @@
     // 比对列行：告诉用户"这次到底比了哪几列"，配错了能看出
     const rowCmp = el("div", "row");
     const lblCmp = el("div", "v empty", "待识别");
-    rowCmp.append(el("div", "k", "比对"), lblCmp);
+    const btnMap = el("button", "mini-btn", "调整");
+    btnMap.title = "自动配错列时可以在这里自己改";
+    rowCmp.append(el("div", "k", "比对"), lblCmp, btnMap);
+
+    // 手动调列：列出「页面列 ↔ 台账列」，两边都能改，改完立刻重算
+    const pairBox = el("div", "pairbox");
+    const pairHead = el("div", "ph");
+    const pairTitle = el("div", "t", "自己指定比哪些列");
+    const btnPairAuto = el("button", "mini-btn", "恢复自动");
+    pairHead.append(pairTitle, btnPairAuto);
+    const pairList = el("div", "plist");
+    const pairFoot = el("div", "pf");
+    const btnAdd = el("button", "mini-btn", "+ 加一列");
+    pairFoot.appendChild(btnAdd);
+    const pairNote = el("div", "note", "");
+    pairBox.append(pairHead, pairList, pairFoot, pairNote);
 
     // 会话条
     const session = el("div", "session");
@@ -317,7 +364,7 @@
     const results = el("div", "results");
     results.innerHTML = EMPTY_GUIDE;
 
-    body.append(rowLedger, rowPage, rowCmp, session, btnRun, results);
+    body.append(rowLedger, rowPage, rowCmp, pairBox, session, btnRun, results);
 
     // 底部
     const ft = el("div", "ft");
@@ -505,6 +552,106 @@
     btnFinalize.addEventListener("click", () => h.onFinalize && h.onFinalize());
     btnExport.addEventListener("click", () => h.onExport && h.onExport());
 
+    // ---------- 手动调列 ----------
+    // 自动配对再准也有错的时候（金额配到单价上、2025 配到 2024），
+    // 这一块是兜底：用户自己点两下改对，不用等下一版。
+    const pairData = { sysCols: [], ledCols: [], pairs: [] };
+
+    function fillOptions(sel, cols, selected, placeholder) {
+      sel.innerHTML = "";
+      const none = document.createElement("option");
+      none.value = "";
+      none.textContent = placeholder;
+      sel.appendChild(none);
+      for (const c of cols) {
+        const o = document.createElement("option");
+        o.value = String(c.ci);
+        o.textContent = c.name || `第${c.ci + 1}列`;
+        sel.appendChild(o);
+      }
+      sel.value = selected == null || selected < 0 ? "" : String(selected);
+    }
+
+    function pairRows() {
+      return Array.from(pairList.children).filter((n) => n.classList && n.classList.contains("pr"));
+    }
+
+    /** 把界面上选的列读出来；有没选完的行就返回 null（这时候不该触发重算） */
+    function readPairRows() {
+      const out = [];
+      for (const row of pairRows()) {
+        const sels = row.querySelectorAll("select");
+        const sv = sels[0] ? sels[0].value : "";
+        const lv = sels[1] ? sels[1].value : "";
+        if (sv === "" || lv === "") return null;
+        const sysCi = Number(sv);
+        const ledCi = Number(lv);
+        // 没动过的行沿用原来的配对理由（"表头相同""同义列名"…），
+        // 只有真的换过列的才写"手动指定"——否则改一列会让整张表看起来全是手动的
+        const o = row._orig;
+        const how = o && o.sysCi === sysCi && o.ledCi === ledCi ? o.how : "手动指定";
+        out.push({ sysCi, ledCi, how });
+      }
+      return out;
+    }
+
+    function emitPairs() {
+      const pairs = readPairRows();
+      if (pairs && h.onPairsChange) h.onPairsChange(pairs);
+    }
+
+    function makePairRow(pair) {
+      const row = el("div", "pr");
+      // 记住这一行原本是什么配对，用来判断用户到底改没改
+      row._orig = pair ? { sysCi: pair.sysCi, ledCi: pair.ledCi, how: pair.how } : null;
+      const sSel = document.createElement("select");
+      const lSel = document.createElement("select");
+      fillOptions(sSel, pairData.sysCols, pair && pair.sysCi, "页面列…");
+      fillOptions(lSel, pairData.ledCols, pair && pair.ledCi, "台账列…");
+      sSel.title = "页面上的列";
+      lSel.title = "台账里的列";
+      sSel.addEventListener("change", emitPairs);
+      lSel.addEventListener("change", emitPairs);
+
+      const rm = el("button", "rm", "×");
+      rm.title = "这一列不比了";
+      rm.addEventListener("click", () => {
+        row.remove();
+        emitPairs();
+      });
+
+      row.append(sSel, lSel, rm);
+      return row;
+    }
+
+    function renderPairRows() {
+      pairList.innerHTML = "";
+      for (const p of pairData.pairs) pairList.appendChild(makePairRow(p));
+      if (!pairData.pairs.length) {
+        pairList.appendChild(el("div", "none", "现在没有配上的列，点下面「+ 加一列」自己选"));
+      }
+      pairTitle.textContent = `自己指定比哪些列（${pairData.pairs.length}）`;
+      pairNote.textContent = pairData.sysCols.length
+        ? "左边是页面列，右边是台账列，改完立刻重算（不用重新识别）。用来对齐的那一列不在这里。"
+        : "先点「识别并核对」，读到页面上的列之后再来调。";
+    }
+
+    btnMap.addEventListener("click", () => {
+      pairBox.classList.toggle("open");
+      if (pairBox.classList.contains("open")) setTimeout(keepInView, 0);
+    });
+
+    btnPairAuto.addEventListener("click", () => {
+      if (h.onPairsReset) h.onPairsReset();
+    });
+
+    btnAdd.addEventListener("click", () => {
+      // 加一行空的选择，不触发重算 —— 等两边都选好了再算
+      if (pairList.querySelector(".none")) pairList.innerHTML = "";
+      pairList.appendChild(makePairRow(null));
+      pairList.scrollTop = pairList.scrollHeight;
+    });
+
     // ---------- 对外接口 ----------
     const api = {
       host,
@@ -577,6 +724,20 @@
         lblCmp.textContent = text || "";
         lblCmp.classList.toggle("empty", !text || tone === "empty");
         lblCmp.title = title || text || "";
+      },
+
+      /** 把手动调列的候选列与当前配对灌进来重绘 */
+      setPairEditor(data) {
+        const d = data || {};
+        pairData.sysCols = d.sysCols || [];
+        pairData.ledCols = d.ledCols || [];
+        pairData.pairs = d.pairs || [];
+        renderPairRows();
+      },
+
+      /** 关掉调列区：换了台账之后，旧的列号已经指向别的列了 */
+      closePairEditor() {
+        pairBox.classList.remove("open");
       },
 
       setBusy(busy) {

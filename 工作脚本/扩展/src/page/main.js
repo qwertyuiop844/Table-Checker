@@ -36,6 +36,11 @@
     result: null,
     pairsInfo: null,     // 当前页与台账的列配对结果
     sysHeaders: [],      // 页面上这一张表的表头（导出报告时按它出列）
+    sysMeta: [],         // 页面侧的列元信息（手动调列的候选）
+    sysKey: -1,          // 页面侧的对齐键列，配对时排除
+    sysSig: "",          // 页面列名指纹：换了表就作废手动配对
+    forcedPairs: null,   // 用户手动指定的 [{sysCi, ledCi}]，null = 全自动
+    pageWarnings: [],    // 上一次扫描的提示，手动重算时要一并带上
     busy: false,
     userPicked: false,   // 用户手动选过台账之后，就不再让「恢复上次」插一脚
     watch: false,        // 用户用过一次之后才开始监听页面变化
@@ -121,12 +126,20 @@
     state.finalized = false;
     state.lastPageIds = "";
     state.result = null;
+    // 换了台账 → 列号的含义全变了，手动配对必须作废，否则会安静地比错列
+    state.forcedPairs = null;
+    state.sysSig = "";
+    state.sysMeta = [];
+    state.sysKey = -1;
+    state.pageWarnings = [];
 
     state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
     state.ui.setSession({ count: 0 });
     state.ui.renderResult(null);
     state.ui.setPage("尚未识别", "empty");
     state.ui.setCompare("待识别", "empty");
+    state.ui.closePairEditor();
+    state.ui.setPairEditor(null);
 
     // 顺手先跟当前页配一次列，让用户马上看到"它打算比哪几列"
     try {
@@ -291,19 +304,76 @@
    * 而是两边能对上几列就比几列。配对结果必须显示出来——推断就可能推错，
    * 用户得能一眼发现"它把金额配到单价上了"，然后把列改名或换个表头。
    */
-  function buildPairs(pageInfo) {
+  function buildPairs(pageInfo, opts) {
     if (!GD.columns || !state.ledger) return null;
     const sysMeta = (pageInfo && pageInfo.columnMeta) || [];
-    const ledMeta = state.ledger.columnMeta || [];
-    if (!sysMeta.length || !ledMeta.length) return null;
+    if (!sysMeta.length) return null;
 
-    const info = GD.columns.pairColumns(sysMeta, ledMeta, {
-      sysKeyCi: pageInfo.keyColumn,
+    // 换了一张表（列名全变了）→ 之前手动指定的列号指向的已经不是同一列，
+    // 继续用只会静默地比错，直接作废、退回自动。
+    const sig = sysMeta.map((c) => c.name).join("\u0001");
+    if (state.sysSig && state.sysSig !== sig && state.forcedPairs) {
+      state.forcedPairs = null;
+      toast("页面上的表变了，手动配的列已还原成自动");
+    }
+    state.sysSig = sig;
+    state.sysMeta = sysMeta;
+    state.sysKey = pageInfo && pageInfo.keyColumn != null ? pageInfo.keyColumn : -1;
+
+    refreshPairs(Boolean(opts && opts.recompute));
+    return state.pairsInfo;
+  }
+
+  /**
+   * 重算配对。用户改一列、恢复自动、换台账都走这里，保证「面板显示什么」
+   * 和「实际比什么」永远同一份数据 —— 两处各算一次迟早会不一致。
+   */
+  function refreshPairs(recompute) {
+    if (!GD.columns || !state.ledger || !state.sysMeta.length) return;
+    const info = GD.columns.pairColumns(state.sysMeta, state.ledger.columnMeta || [], {
+      sysKeyCi: state.sysKey,
       ledKeyCi: state.ledger.keyColumn,
+      forced: state.forcedPairs || undefined,
     });
     state.pairsInfo = info;
+
+    // 下拉里不列"对齐键"那一列：它已经被拿去配对记录行了，选它也不会生效，
+    // 列出来只会让用户以为自己改了（实际什么都没发生）。
+    const keyCis = (k) => (k == null || k === -1 ? [] : Array.isArray(k) ? k : [k]);
+    const sysKeys = keyCis(state.sysKey);
+    const ledKeys = keyCis(state.ledger.keyColumn);
+    const pick = (list, keys) =>
+      (list || [])
+        .filter((c) => c.name && keys.indexOf(c.ci) < 0)
+        .map((c) => ({ ci: c.ci, name: c.name }));
+
     updateCompareLine(info);
-    return info;
+    state.ui.setPairEditor({
+      sysCols: pick(state.sysMeta, sysKeys),
+      ledCols: pick(state.ledger.columnMeta, ledKeys),
+      pairs: info.pairs,
+    });
+    if (recompute) recomputeWithPairs();
+  }
+
+  /** 用已有的会话数据重算一次，不重新扫页 —— 改列不该让用户再翻一遍 */
+  function recomputeWithPairs() {
+    if (!state.result || !state.ledger) return;
+    const info = state.pairsInfo;
+    const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
+      ledgerPath: state.ledger.name,
+      ledgerSheet: state.ledger.sheet,
+      deferMissingInSystem: !state.finalized,
+      columnPairs: info ? info.pairs : undefined,
+      columnInfo: info ? { sysOnly: info.sysOnly, ledOnly: info.ledOnly } : undefined,
+      systemHeaders: state.sysHeaders,
+      ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
+    });
+    for (const w of state.pageWarnings || []) {
+      if (!result.warnings.includes(w)) result.warnings.push(w);
+    }
+    state.result = result;
+    state.ui.renderResult(result, { finalized: state.finalized });
   }
 
   function updateCompareLine(info) {
@@ -313,16 +383,17 @@
       return;
     }
     const n = info.pairs.length;
+    const manual = info.pairs.some((p) => p.how === "手动指定");
     if (!n) {
       state.ui.setCompare("两边没有能对上的列", "empty",
-        "只能判断哪条有、哪条没有，没法比内容");
+        "只能判断哪条有、哪条没有，没法比内容。点「调整」可以自己指定");
       return;
     }
     const brief = GD.columns.describePairs(info.pairs, 4);
     const title = info.pairs
       .map((p) => `${p.sysName} ↔ ${p.ledName}　（${p.how}）`)
       .join("\n");
-    state.ui.setCompare(`比 ${n} 列：${brief}`, "", title);
+    state.ui.setCompare(`比 ${n} 列${manual ? "（手动）" : ""}：${brief}`, "", title);
   }
 
   // ------------------------------------------------------------ 核对
@@ -348,8 +419,10 @@
 
       state.watch = true; // 用过一次之后开始盯页面变化
 
-      const pairsInfo = buildPairs(page.info) || state.pairsInfo;
+      // 表头信息先立好：手动调列时用它出报告列，不用再扫一遍页
       state.sysHeaders = (page.info.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name }));
+      state.pageWarnings = page.info.warnings || [];
+      const pairsInfo = buildPairs(page.info) || state.pairsInfo;
       const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
         ledgerPath: state.ledger.name,
         ledgerSheet: state.ledger.sheet,
@@ -478,6 +551,15 @@
         onClose: () => {},
         onMoved: (pos) => savePos(POS_KEY, pos),
         onBallMoved: (pos) => savePos(BALL_KEY, pos),
+        onPairsChange: (pairs) => {
+          state.forcedPairs = pairs && pairs.length ? pairs : null;
+          refreshPairs(true);
+        },
+        onPairsReset: () => {
+          state.forcedPairs = null;
+          refreshPairs(true);
+          toast("已恢复自动配对");
+        },
       });
       restorePositions();
       restoreLedger().then(() => {

@@ -46,6 +46,45 @@
     return t.toLowerCase().replace(DROP_CHARS, "");
   }
 
+  // 期间表头里允许出现的词：2025年报 / 2025年度 / 2025半年报 / 2025Q4
+  const PERIOD_WORDS = /(年度|年报|中报|半年报|一季报|三季报|季度|报告期|期末|期初)/g;
+
+  /**
+   * 把表头读成「哪个期间」。读不出来返回 null。
+   *
+   * 为什么需要这个：页面上财务表的列名是 `2025-12-31`，台账里写的却是 `2025`，
+   * 字面完全不像，靠"列名相近"永远配不上，只能退到"按内容重叠猜"，
+   * 24 个年份里往往只猜到一半。它们其实是同一件事。
+   *
+   * 判据故意收得很紧：除了年、月、日、Q、剩下的必须只有分隔符。
+   * 这样 `营业收入2025` 这种带业务词的列名不会被当成期间，
+   * 否则一个"按年份分列"的普通表就可能被错配。
+   *
+   * @returns {{year:number, month:(number|null)}|null}
+   */
+  function periodOf(name) {
+    let t = toHalf(String(name == null ? "" : name)).replace(/\s+/g, "");
+    if (!t) return null;
+    t = t.replace(PERIOD_WORDS, "");
+
+    const ym = t.match(/(19|20)\d{2}/);
+    if (!ym) return null;
+    // 一个表头里出现两个年份（「2025-2026」）是区间，不是某一期，不猜
+    if ((t.match(/(19|20)\d{2}/g) || []).length !== 1) return null;
+    // 年份之外还有别的字（「华东2025」「2025年营收」）→ 不当期间处理
+    if (/[^\d年月日\-/.Qq]/.test(t)) return null;
+
+    const year = Number(ym[0]);
+    let month = null;
+    const after = t.slice(ym.index + 4);
+    const mm = after.match(/^[-/年.]?(\d{1,2})(?!\d)/);
+    if (mm) {
+      const n = Number(mm[1]);
+      if (n >= 1 && n <= 12) month = n;
+    }
+    return { year, month };
+  }
+
   /** 值归一化：只做全角、空白、大小写层面的处理，不动内容 */
   function normText(s) {
     return toHalf(s)
@@ -257,7 +296,10 @@
    * 把系统页面的列和台账的列配起来。
    * @param {Array} sysMeta columnMeta 结果
    * @param {Array} ledMeta columnMeta 结果
-   * @param {object} opts {sysKeyCi, ledKeyCi}
+   * @param {object} opts {sysKeyCi, ledKeyCi, forced}
+   *   forced: [{sysCi, ledCi}] 用户手动点选的配对，优先级最高。
+   *           自动推断再准也会错，配错了必须有一条"人说了算"的路，
+   *           否则用户只能来报 bug，等他修完再发版。
    * @returns {{pairs:Array, sysOnly:Array, ledOnly:Array}}
    */
   function pairColumns(sysMeta, ledMeta, opts) {
@@ -289,6 +331,32 @@
       });
     };
 
+    // ---- 0. 用户手动接管：只比清单里的列，不再自动补 ----
+    // 为什么不"先放手动、再让自动填剩下的"：那样用户把「库存数量」改指到「物料名称」时，
+    // 原来占着「物料名称」的那一列会先被放进清单、导致这次修改被静默忽略；
+    // 而被挤开的那列又会被自动配到别处，凭空多出一条谁也没要求的配对。
+    // 用户既然打开了「调整」，就该看到自己写的那张清单，一列不多一列不少。
+    const forcedIn = Array.isArray(o.forced) ? o.forced.filter(Boolean) : [];
+    if (forcedIn.length) {
+      // 用户真改过的那几行优先占位；其余行照原样保留，冲突的按顺序让位
+      const ordered = forcedIn
+        .filter((f) => f.how === "手动指定")
+        .concat(forcedIn.filter((f) => f.how !== "手动指定"));
+      for (const f of ordered) {
+        const s = sys.find((c) => c.ci === f.sysCi);
+        const l = led.find((c) => c.ci === f.ledCi);
+        if (!s || !l) continue;
+        if (usedSys.has(s.ci) || usedLed.has(l.ci)) continue;
+        take(s, l, f.how || "手动指定");
+      }
+      pairs.sort((a, b) => a.sysCi - b.sysCi);
+      return {
+        pairs,
+        sysOnly: sys.filter((c) => !usedSys.has(c.ci)).map((c) => ({ name: c.name, type: c.type })),
+        ledOnly: led.filter((c) => !usedLed.has(c.ci)).map((c) => ({ name: c.name, type: c.type })),
+      };
+    }
+
     // ---- 1. 同义列名（两边都认得出是同一类字段）----
     for (const s of sys) {
       if (!s.role || usedSys.has(s.ci)) continue;
@@ -304,6 +372,44 @@
       const key = normHeader(s.name);
       const hit = led.find((l) => !usedLed.has(l.ci) && normHeader(l.name) === key);
       if (hit) take(s, hit, "表头相同");
+    }
+
+    // ---- 2.5 同一期间：2025-12-31 ↔ 2025 / 2025年 / 2025年报 ----
+    // 这一条专治"页面按季度出列、台账按年记"。只在**台账那边一年只有一列**时才用，
+    // 台账自己有好几列同一年（比如季度台账）就不知道配哪个了，宁可不动。
+    // 页面那边同一年有多列时（季报），只认 12 月那一列 —— 年报才跟年度台账可比。
+    {
+      const byYear = (list, used) => {
+        const m = new Map();
+        for (const c of list) {
+          if (used.has(c.ci)) continue;
+          const p = periodOf(c.name);
+          if (!p) continue;
+          if (!m.has(p.year)) m.set(p.year, []);
+          m.get(p.year).push({ c, month: p.month });
+        }
+        return m;
+      };
+      const sysYear = byYear(sys, usedSys);
+      const ledYear = byYear(led, usedLed);
+
+      for (const [year, sysList] of sysYear) {
+        const ledList = ledYear.get(year);
+        if (!ledList || ledList.length !== 1) continue;
+        const ledOne = ledList[0];
+        if (usedLed.has(ledOne.c.ci)) continue;
+        if (!typeCompatible(sysList[0].c.type, ledOne.c.type)) continue;
+
+        let pick = null;
+        if (sysList.length === 1) {
+          pick = sysList[0];
+        } else {
+          const dec = sysList.filter((x) => x.month === 12);
+          if (dec.length === 1) pick = dec[0];
+        }
+        if (!pick) continue;
+        take(pick.c, ledOne.c, `同一期间（${year} 年）`);
+      }
     }
 
     // ---- 3. 表头相近 + 类型一致 ----
@@ -439,6 +545,7 @@
     parseDate,
     inferType,
     typeCompatible,
+    periodOf,
     roleOf,
     columnMeta,
     pairColumns,
