@@ -55,6 +55,13 @@ async function openPage(url) {
   const p = await new CDP(target.webSocketDebuggerUrl).connect();
   await p.send("Runtime.enable");
   await p.send("Page.enable");
+  // 等页面真的加载完再注入：否则可能注进还没建好的执行上下文里，
+  // 表现就是"注了但 window.__GD 还是空的"。
+  for (let i = 0; i < 40; i++) {
+    const ready = await ev(p, "document.readyState").catch(() => "");
+    if (ready === "complete") break;
+    await sleep(150);
+  }
   return p;
 }
 

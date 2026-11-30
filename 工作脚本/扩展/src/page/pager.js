@@ -97,6 +97,10 @@
 
     for (let i = 0; i < limit; i++) {
       const el = pool[i];
+      // 分页按钮几乎都是叶子（或只包一个图标）。先按结构筛一遍，
+      // 不然每个 div 都要算一次 textContent + clean，大页面上每扫一次就是几十毫秒。
+      if (el.children && el.children.length > 1) continue;
+      if (el.tagName === "DIV" && !clickable(el)) continue;
       if (!U.hasBox(el)) continue;
       const t = U.clean(el.textContent || el.value || "");
       if (!t || t.length > 12) continue;

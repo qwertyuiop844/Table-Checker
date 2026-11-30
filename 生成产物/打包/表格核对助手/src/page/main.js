@@ -511,10 +511,15 @@
     }
     if (info.mergedExtra) bits.push(`续表接回 ${info.mergedExtra} 行`);
 
-    // 分页控件只认不点：认出"下一页"就说明白，让用户自己翻
+    // 分页控件只认不点：认出"下一页"就说明白，让用户自己翻。
+    // 每秒最多查一次——它要扫全页的可点元素，跟着每次重扫跑太费。
     let pagerText = "";
     try {
-      state.pagerInfo = GD.pager ? GD.pager.detect() : null;
+      const now = Date.now();
+      if (!state.pagerAt || now - state.pagerAt > 1500 || !state.pagerInfo) {
+        state.pagerInfo = GD.pager ? GD.pager.detect() : null;
+        state.pagerAt = now;
+      }
       if (state.pagerInfo) pagerText = GD.pager.describe(state.pagerInfo);
     } catch (_) {
       state.pagerInfo = null;
