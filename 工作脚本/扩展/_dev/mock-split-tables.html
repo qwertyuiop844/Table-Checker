@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工单列表（列表被拆成两张表）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 16px 20px; background: #fff; color: #1f2329; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 4px; }
+  th, td { border: 1px solid #dcdfe6; padding: 6px 8px; text-align: left; }
+  th { background: #f0f4fa; font-weight: 600; }
+  .gap { color: #8a919f; font-size: 12px; margin: 6px 0 10px; }
+  .stat { margin-top: 18px; }
+  .pager { margin-top: 14px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h2>工单列表</h2>
+
+  <!-- 上半段：前 3 条 -->
+  <table id="t1">
+    <thead>
+      <tr><th>工单编号</th><th>受理日期</th><th>办理状态</th><th>承办单位</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>12345-0921</td><td>2026-11-28</td><td>已办结</td><td>市政管理处</td></tr>
+      <tr><td>12345-0922</td><td>2026-11-28</td><td>已办结</td><td>市政管理处</td></tr>
+      <tr><td>12345-0923</td><td>2026-11-29</td><td>已提交</td><td>环卫中心</td></tr>
+    </tbody>
+  </table>
+
+  <div class="gap">—— 页面在这里插入了一段说明文字，表格因此被切成两个 ——</div>
+
+  <!-- 下半段：接着 3 条，表头重复一遍 -->
+  <table id="t2">
+    <thead>
+      <tr><th>工单编号</th><th>受理日期</th><th>办理状态</th><th>承办单位</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>12345-0924</td><td>2026-11-29</td><td>已过审</td><td>城管执法局</td></tr>
+      <tr><td>12345-0925</td><td>2026-11-30</td><td>已办结</td><td>供热公司</td></tr>
+      <tr><td>12345-0926</td><td>2026-11-30</td><td>已办结</td><td>自来水公司</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 旁边一张不相干的统计表：不能被拼进来，也不能抢走主表 -->
+  <table class="stat" id="stat">
+    <thead><tr><th>科室</th><th>本月办结</th><th>超期</th></tr></thead>
+    <tbody>
+      <tr><td>市政管理处</td><td>128</td><td>3</td></tr>
+      <tr><td>环卫中心</td><td>96</td><td>1</td></tr>
+      <tr><td>城管执法局</td><td>74</td><td>5</td></tr>
+    </tbody>
+  </table>
+
+  <div class="pager"><span>共 137 条</span> <span>第 1/13 页</span></div>
+</body>
+</html>

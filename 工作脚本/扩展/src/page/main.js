@@ -55,6 +55,11 @@
     watch: false,        // 用户用过一次之后才开始监听页面变化
     observer: null,
     debounceTimer: null,
+    // ---- 采集稳定性（stability.js）
+    guard: null,         // 静默窗口 / 次数上限 / 超时 / 急停
+    pagerInfo: null,     // 分页控件识别结果（只认不点）
+    coverage: null,      // 最近一次漏采体检
+    detectors: null,     // 上一屏各类探测器各出了多少块
   };
 
   // ------------------------------------------------------------ 小工具
@@ -390,6 +395,7 @@
     const page = GD.scan.readPage({ preferEl: state.tableEl, preferHeaders: state.tableHeaders });
     if (!page.ok) {
       state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
+      state.ui.setScanInfo("没读到数据", "warn", (page.info.warnings || []).join("\n"));
       if (page.info.tableChanged) toast("当前屏找不到刚才那张表，本屏没有累计");
       return null;
     }
@@ -466,7 +472,85 @@
       pages: pg && pg.pages,
     });
 
+    updateScanInfo(page);
+
     return { page, pageMeta, alignedOrders, added, updated: merged.updated, sameAsLast };
+  }
+
+  // ------------------------------------------------------------ 采集体检
+  const DETECTOR_NAMES = {
+    table: "表格",
+    aria: "ARIA 表格",
+    repeat: "重复结构",
+    grid: "重复列表",
+    card: "卡片",
+    kv: "键值区",
+    form: "表单",
+  };
+
+  /**
+   * 采集行的内容：这一屏是谁读出来的、还看到了什么、有没有漏。
+   *
+   * 两件事必须同时做：告诉用户"我用哪种方式读的"（推断必须可见），
+   * 以及"还有哪些结构我没用在比对里"（否则用户以为卡片也参与了）。
+   */
+  function updateScanInfo(page) {
+    if (!state.ui) return;
+    const info = (page && page.info) || {};
+    const det = info.detectors || {};
+
+    const bits = [];
+    bits.push(DETECTOR_NAMES[info.kind] || info.kind || "表格");
+    if (info.region) bits.push(info.region);
+    bits.push(`${(page.orders || []).length} 条`);
+
+    // 同时被识别出来、但因为已有主表而没参与比对的结构
+    const auxKinds = Object.keys(det).filter((k) => k !== info.kind && det[k] > 0 && k !== "table" && k !== "aria");
+    if (auxKinds.length) {
+      bits.push("另见 " + auxKinds.map((k) => `${DETECTOR_NAMES[k] || k} ${det[k]} 块`).join("、") + "（未比对）");
+    }
+    if (info.mergedExtra) bits.push(`续表接回 ${info.mergedExtra} 行`);
+
+    // 分页控件只认不点：认出"下一页"就说明白，让用户自己翻
+    let pagerText = "";
+    try {
+      state.pagerInfo = GD.pager ? GD.pager.detect() : null;
+      if (state.pagerInfo) pagerText = GD.pager.describe(state.pagerInfo);
+    } catch (_) {
+      state.pagerInfo = null;
+    }
+
+    // 漏采体检
+    let cover = null;
+    if (GD.coverage) {
+      try {
+        cover = GD.coverage.check({
+          parsed: (page.orders || []).length,
+          expected: info.expected || 0,
+          pagination: state.pagerInfo || page.pagination,
+          collected: state.session ? state.session.size : 0,
+          pagesScanned: state.pageNo,
+          dupCount: state.recordStats ? state.recordStats.dup : 0,
+        });
+      } catch (_) {
+        cover = null;
+      }
+    }
+    state.coverage = cover;
+
+    let tone = "";
+    let text = bits.join(" · ");
+    if (cover && cover.level !== "ok") {
+      tone = cover.level;
+      text = bits.join(" · ") + "  ⚠ " + cover.messages[0];
+    } else if (pagerText) {
+      text = bits.join(" · ") + "  ·  " + pagerText;
+    }
+
+    const title = [bits.join(" · "), pagerText, cover ? cover.messages.join("\n") : ""]
+      .filter(Boolean)
+      .join("\n");
+    state.ui.setScanInfo(text, tone, title);
   }
 
   // ------------------------------------------------------------ 列配对
@@ -696,6 +780,12 @@
       state.ui.closePairEditor();
       state.ui.setPage("尚未识别", "empty");
       state.ui.setCompare("待识别", "empty");
+      state.ui.setScanInfo("", "empty", "");
+      // 清空等于重开一轮：次数上限、超时、停止状态都归零
+      if (state.guard) state.guard.reset();
+      state.ui.setStopped(false);
+      state.coverage = null;
+      state.pagerInfo = null;
     }
     // 重新探一眼当前表，让「比对」行尽早显示准备比哪些列。
     try {
@@ -708,9 +798,22 @@
   }
 
   // ------------------------------------------------------------ 页面监听
+  function ensureGuard() {
+    if (!state.guard && GD.stability) state.guard = GD.stability.create();
+    return state.guard;
+  }
+
+  /** 停止自动识别：页面再变也不再重扫，直到用户手动点「重新识别」 */
+  function stopWatching(reason) {
+    const g = ensureGuard();
+    if (g) g.stop(reason || "已停止自动识别");
+    if (state.ui) state.ui.setStopped(true);
+  }
+
   function startWatching() {
     if (state.observer) return;
 
+    const guard = ensureGuard();
     const host = state.ui.host;
     const isOwnNode = (node) => {
       if (!node) return false;
@@ -721,24 +824,41 @@
     };
 
     function scheduleAutoCheck(retry = 1) {
-      clearTimeout(state.debounceTimer);
-      state.debounceTimer = setTimeout(() => {
+      if (!state.watch) return;
+      const can = guard ? guard.canScan() : { ok: true };
+      if (!can.ok) {
+        if (state.ui) state.ui.setScanInfo(can.reason, "warn", can.reason);
+        stopWatching(can.reason);
+        return;
+      }
+
+      const fire = () => {
         if (!state.watch || !state.ledger) return;
         // 正在核对时页面又变了：稍后再试，不能把这次变化永久吞掉。
         if (state.busy) {
           scheduleAutoCheck();
           return;
         }
+        if (guard) guard.countScan();
         const scanned = scanCurrentPage();
         if (!scanned) {
           // 横滑/翻页时 DOM 可能先渲染出半张表，稍后再给一次机会。
           if (retry > 0) scheduleAutoCheck(retry - 1);
           return;
         }
+        if (guard) guard.countPage(state.pageNo);
         // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
         if (scanned.sameAsLast && scanned.added === 0) return;
         runCheck({ toast: false, scanned });
-      }, MUTATION_DEBOUNCE_MS);
+      };
+
+      if (guard) {
+        guard.schedule(fire);
+      } else {
+        // 没加载稳定性模块时退回原来的防抖，行为保持一致
+        clearTimeout(state.debounceTimer);
+        state.debounceTimer = setTimeout(fire, MUTATION_DEBOUNCE_MS);
+      }
     }
 
     state.observer = new MutationObserver((records) => {
@@ -786,8 +906,19 @@
     if (!state.ui) {
       state.ui = GD.ui.create({
         onPickLedger: pickLedger,
-        onRescan: () => runCheck(),
+        // 手动「重新识别」时如果之前停过，先把停止状态解开——用户点它就是要继续
+        onRescan: () => {
+          if (state.guard && state.guard.status().stopped) {
+            state.guard.reset();
+            state.ui.setStopped(false);
+          }
+          runCheck();
+        },
         onReset: () => resetCollected(true),
+        onStop: () => {
+          stopWatching("已停止自动识别，点「重新识别」可继续");
+          toast("已停止自动识别");
+        },
         onRun: () => runCheck(),
         onFinalize: finalizeSession,
         onExport: exportReport,

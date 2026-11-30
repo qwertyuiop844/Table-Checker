@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>12345 工单列表（卡片式）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 16px 20px; background: #f5f6f8; color: #1f2329; }
+  .toolbar { background: #fff; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; }
+  .toolbar button { margin-right: 8px; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .order-card { background: #fff; border-radius: 6px; padding: 12px 14px; border-left: 3px solid #1a6fe8; }
+  .order-card .hd { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .order-card .hd .no { font-weight: 700; font-size: 15px; }
+  .order-card .hd .tag { font-size: 12px; color: #1a6fe8; background: #eaf2ff; padding: 1px 8px; border-radius: 10px; }
+  .order-card dl { display: grid; grid-template-columns: 90px 1fr 90px 1fr; gap: 6px 8px; margin: 0; font-size: 13px; }
+  .order-card dt { color: #8a919f; }
+  .order-card dd { margin: 0; }
+  .pager { margin-top: 14px; font-size: 13px; display: flex; gap: 10px; align-items: center; }
+  .pager button { padding: 3px 10px; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span>查询条件：</span><input id="kw" placeholder="工单编号 / 来电人">
+    <button>查询</button>
+  </div>
+
+  <div class="list" id="list">
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0921</span><span class="tag">已办结</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0921</dd>
+        <dt>受理日期</dt><dd>2026-11-28</dd>
+        <dt>事项名称</dt><dd>路灯不亮</dd>
+        <dt>承办单位</dt><dd>市政管理处</dd>
+      </dl>
+    </div>
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0922</span><span class="tag">已办结</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0922</dd>
+        <dt>受理日期</dt><dd>2026-11-28</dd>
+        <dt>事项名称</dt><dd>井盖缺失</dd>
+        <dt>承办单位</dt><dd>市政管理处</dd>
+      </dl>
+    </div>
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0923</span><span class="tag">已提交</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0923</dd>
+        <dt>受理日期</dt><dd>2026-11-29</dd>
+        <dt>事项名称</dt><dd>垃圾清运不及时</dd>
+        <dt>承办单位</dt><dd>环卫中心</dd>
+      </dl>
+    </div>
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0924</span><span class="tag">已过审</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0924</dd>
+        <dt>受理日期</dt><dd>2026-11-29</dd>
+        <dt>事项名称</dt><dd>占道经营</dd>
+        <dt>承办单位</dt><dd>城管执法局</dd>
+      </dl>
+    </div>
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0925</span><span class="tag">已办结</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0925</dd>
+        <dt>受理日期</dt><dd>2026-11-30</dd>
+        <dt>事项名称</dt><dd>暖气不热</dd>
+        <dt>承办单位</dt><dd>供热公司</dd>
+      </dl>
+    </div>
+    <div class="order-card">
+      <div class="hd"><span class="no">12345-0926</span><span class="tag">已办结</span></div>
+      <dl>
+        <dt>工单编号</dt><dd>12345-0926</dd>
+        <dt>受理日期</dt><dd>2026-11-30</dd>
+        <dt>事项名称</dt><dd>水管漏水</dd>
+        <dt>承办单位</dt><dd>自来水公司</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="pager">
+    <span>共 137 条</span>
+    <span>第 1/13 页</span>
+    <button>上一页</button>
+    <button class="next">下一页</button>
+  </div>
+</body>
+</html>

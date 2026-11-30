@@ -32,6 +32,24 @@
     return el.getClientRects().length > 0;
   }
 
+  /**
+   * 一个格子"看得见的文字"。
+   *
+   * 原来只有 textContent，遇到可编辑表格（单元格里是 input/select）
+   * 就整列读成空串，用户看到的是"这一列全没填"。有 form 探测器时走它，
+   * 没有时退回 textContent，保证老路径行为不变。
+   */
+  function cellTextOf(el) {
+    if (GD.extractForm) {
+      try {
+        return GD.extractForm.cellText(el);
+      } catch (_) {
+        /* 探测器出错就走老路 */
+      }
+    }
+    return clean(el.textContent);
+  }
+
   // ------------------------------------------------------------------ 取行
   /** 从 <table> 取行。用 .rows 只拿自己的行，避免嵌套表格重复 */
   function rowsFromTable(table, maxCells) {
@@ -49,7 +67,7 @@
         if (tag !== "TD" && tag !== "TH") continue;
         // 合并单元格会占位但没内容，按空串补上，保证列下标不串位
         const span = parseInt(cell.getAttribute("colspan") || "1", 10) || 1;
-        cells.push(clean(cell.textContent));
+        cells.push(cellTextOf(cell));
         for (let k = 1; k < span && cells.length < cap; k++) cells.push("");
       }
       if (cells.length) rows.push(cells);
@@ -66,7 +84,7 @@
       const cells = [];
       const kids = rowEl.children;
       for (let c = 0; c < kids.length && cells.length < MAX_CELLS_PER_ROW; c++) {
-        cells.push(clean(kids[c].textContent));
+        cells.push(cellTextOf(kids[c]));
       }
       if (cells.length >= 2) rows.push(cells);
     }
@@ -263,12 +281,37 @@
       }
     }
 
-    // 3) 重复结构：同一父元素下有一批"长得一样"的兄弟，每个兄弟里还有多个格子
-    if (out.length === 0 || out.every((c) => scoreRows(c.rows) < 20)) {
+    // 3) 非表格结构：重复网格 / 卡片 / 键值区
+    //    页面上已经有像样的表格时，这些结果标成 aux，只在没有表格时才参与竞争，
+    //    避免"卡片区"抢走主表。没有表格时（详情页、纯卡片列表）它们就是唯一的来源。
+    const hasStrongTable = out.some((c) => scoreRows(c.rows) >= 20);
+    let stats = null;
+    if (GD.extractRegistry) {
+      try {
+        const r = GD.extractRegistry.run();
+        stats = r.stats;
+        for (const b of r.blocks) {
+          out.push({
+            kind: b.detector,
+            detector: b.detector,
+            el: b.el,
+            rows: b.rows,
+            conf: b.conf || 0.6,
+            region: b.region || "",
+            expected: b.expected || b.rowCount || b.cardCount || 0,
+            aux: hasStrongTable,
+          });
+        }
+      } catch (e) {
+        if (global.console && console.warn) console.warn("[采集] 非表格探测器失败：", e);
+      }
+    } else if (!hasStrongTable) {
+      // 没有加载 registry 时保留老路径，行为与之前一致
       const repeating = findRepeatingGrid();
       if (repeating) out.push(repeating);
     }
 
+    out.stats = stats;
     return out;
   }
 
@@ -323,18 +366,38 @@
     return score;
   }
 
-  /** 选最像数据表的那一个；分数太低则视为没找到 */
+  /**
+   * 选最像数据表的那一个；分数太低则视为没找到。
+   *
+   * 分两轮：先只在"表格类"候选里选，选不出来再看非表格结构（卡片/键值区）。
+   * 这样有表格的页面行为和原来完全一致，没有表格的页面才启用新探测器。
+   */
   function pickBest(candidates) {
-    let best = null;
-    let bestScore = 0;
-    for (const c of candidates) {
-      const s = scoreRows(c.rows);
-      if (s > bestScore) {
-        best = c;
-        bestScore = s;
+    const from = (list) => {
+      let best = null;
+      let bestScore = 0;
+      for (const c of list) {
+        const s = scoreRows(c.rows);
+        if (s > bestScore) {
+          best = c;
+          bestScore = s;
+        }
       }
-    }
-    return bestScore >= 12 ? { cand: best, score: bestScore } : null;
+      return bestScore >= 12 ? { cand: best, score: bestScore } : null;
+    };
+
+    const primary = candidates.filter((c) => !c.aux);
+    const hit = from(primary);
+    if (hit) return hit;
+
+    // 非表格结构要过自己那道门槛（卡片≥3张、键值≥4组），这里再确认它确实能读出记录。
+    // 键值区本来就只有"表头 + 一行值"，不能按表格的 ≥3 行要求它。
+    const secondary = candidates.filter((c) => c.aux);
+    const alt = from(secondary);
+    if (!alt) return null;
+    const rowCount = (alt.cand.rows || []).length;
+    if (alt.cand.kind === "kv" ? rowCount < 2 : rowCount < 3) return null;
+    return alt;
   }
 
   // ------------------------------------------------------------ 分页信息
@@ -445,6 +508,70 @@
     }
     return null;
   }
+  // ------------------------------------------------------ 续表合并
+  /** 某一列的值集合（用来判断两块是不是同一批数据） */
+  function columnValues(rows, ci) {
+    const out = [];
+    for (const r of rows || []) {
+      const v = String((r && r[ci]) || "").trim();
+      if (v) out.push(v);
+    }
+    return out;
+  }
+
+  /**
+   * 列表被拆成上下两张表（"表头 + 前 20 条"和"续表"）时，把续表接上。
+   *
+   * 原来的做法是整页只选一张表，于是第二张表的记录全部丢失，用户看到的是
+   * "漏录 20 条"。这里只合并"表头完全一致、列数相近、数据不重复"的块，
+   * 三个条件同时满足才拼，避免把两张不相干的表拼在一起。
+   */
+  function mergeSameHeaderBlocks(picked, cands) {
+    const base = (picked && picked.cand) || null;
+    if (!base || base.kind === "kv") return { rows: (base && base.rows) || [], extra: 0, merged: 0 };
+
+    const baseHead = candidateHeaderNames(base);
+    if (baseHead.length < 2) return { rows: base.rows, extra: 0, merged: 0 };
+
+    const maxColsOf = (rs) => (rs || []).reduce((m, r) => Math.max(m, r.length), 0);
+    const isHeaderRow = (row) => headerAffinity(row || [], baseHead) >= 0.9;
+    // 算重叠率时必须先去掉表头行，否则"工单编号"这种列名两边都算一条，重叠率被虚高，
+    // 会导致完全正常的续表被当成"重复渲染"拒掉（自己踩过）。
+    const bodyOf = (rows) => (rows || []).filter((r) => !isHeaderRow(r));
+
+    const baseCols = maxColsOf(base.rows);
+    const baseKeys = new Set(columnValues(bodyOf(base.rows), 0));
+
+    let rows = base.rows.slice();
+    let added = 0;
+    let mergedBlocks = 0;
+
+    for (const c of cands) {
+      if (c === base || c.aux) continue;
+      if (c.kind === "kv") continue;
+      if (sameTableElement(c.el, base.el)) continue;
+      if (!c.rows || c.rows.length < 2) continue;
+
+      const aff = headerAffinity(candidateHeaderNames(c), baseHead);
+      if (aff < 0.9) continue;
+      if (Math.abs(maxColsOf(c.rows) - baseCols) > 1) continue;
+
+      const body = bodyOf(c.rows);
+      const keys = columnValues(body, 0);
+      if (!keys.length) continue;
+      const overlap = keys.filter((k) => baseKeys.has(k)).length / keys.length;
+      if (overlap > 0.3) continue; // 同一批数据被重渲染，拼上就是重复
+
+      rows = rows.concat(body);
+      for (const k of keys) baseKeys.add(k);
+      added += body.length;
+      mergedBlocks++;
+      if (rows.length >= MAX_ROWS) break;
+    }
+
+    return { rows, extra: added, merged: mergedBlocks };
+  }
+
   // -------------------------------------------------------------- 主入口
   /**
    * 读当前页面上的工单。
@@ -503,8 +630,16 @@
       synthesizedHeader = true;
     }
     const stitched = !!picked.cand.stitched;
+    // 续表合并：列表被拆成上下两张表时，接上第二张，否则第二张的记录全丢
+    const mergeInfo = mergeSameHeaderBlocks({ cand: Object.assign({}, picked.cand, { rows }) }, cands);
+    if (mergeInfo.extra > 0) rows = mergeInfo.rows;
     const parsed = ledgerCore.parseRows(rows, { source: "system", scanLimit: 10 });
     const warnings = parsed.warnings.slice();
+    if (mergeInfo.extra > 0) {
+      warnings.push(
+        `这一屏的列表被拆成了 ${mergeInfo.merged + 1} 张表，已按表头接成一张，多接回 ${mergeInfo.extra} 行`
+      );
+    }
     if (stitched) {
       warnings.push(
         `页面把这张表拆成了几块（左侧名称列 + 右侧数据区），已按位置拼回一张，共 ${rows.length} 行`
@@ -537,6 +672,16 @@
         el: picked.cand.el,
         tableBadge: String((picked.cand.el && picked.cand.el.tagName) || ""),
         stitched,
+        region: picked.cand.region || "",
+        conf: picked.cand.conf || 1,
+        // 探测器看到的原始行数：用来做漏采体检（结构预期）
+        expected: picked.cand.expected || 0,
+        mergedExtra: mergeInfo.extra,
+        detectors: cands.reduce((m, c) => {
+          m[c.kind] = (m[c.kind] || 0) + 1;
+          return m;
+        }, {}),
+        registryStats: cands.stats || null,
         columns: parsed.columns,
         headerIndex: parsed.headerIndex,
         headerTexts: parsed.headerTexts,
@@ -558,6 +703,8 @@
     headerAffinity,
     stitchSplitTables,
     firstColumnMostlyEmpty,
+    mergeSameHeaderBlocks,
+    cellTextOf,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = GD.scan;

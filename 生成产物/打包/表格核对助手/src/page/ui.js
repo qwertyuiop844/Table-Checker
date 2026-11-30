@@ -121,12 +121,15 @@
       white-space: nowrap; font-size: 12.5px;
     }
     .row .v.empty { color: var(--faint); }
+    .row .v.warn { color: #b26a00; }
+    .row .v.alarm { color: var(--danger, #d93026); font-weight: 600; }
     .mini-btn {
       flex: none; height: 26px; padding: 0 10px; border-radius: 6px;
       border: 1px solid #c9cdd4; background: #fff; color: #1f2329;
       font-size: 12px; cursor: pointer;
     }
     .mini-btn:hover { border-color: var(--brand); color: var(--brand); }
+    .mini-btn.off { color: var(--faint); border-style: dashed; }
 
     /* 会话条（翻页累积） */
     .session {
@@ -342,7 +345,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.4.0"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.6.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -359,6 +362,13 @@
     const btnReset = el("button", "mini-btn", "清空");
     btnReset.title = "清空本轮已识别记录，换筛选或换表时用";
     rowPage.append(el("div", "k", "本页"), lblPage, btnReset, btnRescan);
+
+    // 采集行：这一屏是谁读出来的、有没有漏、自动识别还开着没有
+    const rowScan = el("div", "row");
+    const lblScan = el("div", "v empty", "待识别");
+    const btnStop = el("button", "mini-btn", "停止");
+    btnStop.title = "停止自动识别：页面再变也不会自动重扫，点「重新识别」可继续";
+    rowScan.append(el("div", "k", "采集"), lblScan, btnStop);
 
     // 比对列行：告诉用户"这次到底比了哪几列"，配错了能看出
     const rowCmp = el("div", "row");
@@ -393,7 +403,7 @@
     const results = el("div", "results");
     results.innerHTML = EMPTY_GUIDE;
 
-    body.append(rowLedger, rowPage, rowCmp, pairBox, session, btnRun, results);
+    body.append(rowLedger, rowPage, rowScan, rowCmp, pairBox, session, btnRun, results);
 
     // 底部
     const ft = el("div", "ft");
@@ -580,6 +590,7 @@
     btnReset.addEventListener("click", () => h.onReset && h.onReset());
     btnRun.addEventListener("click", () => h.onRun && h.onRun());
     btnFinalize.addEventListener("click", () => h.onFinalize && h.onFinalize());
+    btnStop.addEventListener("click", () => h.onStop && h.onStop());
     btnExport.addEventListener("click", () => h.onExport && h.onExport());
 
     // ---------- 手动调列 ----------
@@ -744,6 +755,27 @@
       setPage(text, tone) {
         lblPage.textContent = text;
         lblPage.classList.toggle("empty", !text || tone === "empty");
+      },
+
+      /**
+       * 采集行：这一屏是谁读出来的 + 漏采体检结论。
+       * tone: "" | "warn" | "alarm" | "empty"
+       */
+      setScanInfo(text, tone, title) {
+        lblScan.textContent = text || "";
+        lblScan.classList.toggle("empty", !text || tone === "empty");
+        lblScan.classList.toggle("warn", tone === "warn");
+        lblScan.classList.toggle("alarm", tone === "alarm");
+        lblScan.title = title || text || "";
+      },
+
+      /** 停止/恢复自动识别按钮的状态 */
+      setStopped(stopped) {
+        btnStop.textContent = stopped ? "已停止" : "停止";
+        btnStop.classList.toggle("off", Boolean(stopped));
+        btnStop.title = stopped
+          ? "自动识别已停止，点「重新识别」继续"
+          : "停止自动识别：页面再变也不会自动重扫";
       },
 
       /**

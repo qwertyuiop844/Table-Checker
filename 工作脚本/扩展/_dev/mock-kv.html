@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工单详情（键值区）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 16px 20px; background: #f5f6f8; color: #1f2329; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .panel { background: #fff; border-radius: 6px; padding: 14px 16px; margin-bottom: 12px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr 110px 1fr; gap: 10px 8px; font-size: 13px; }
+  .kv .k { color: #8a919f; }
+  .kv .v { color: #1f2329; }
+  .timeline { font-size: 13px; color: #5a6270; }
+</style>
+</head>
+<body>
+  <h2>工单详情</h2>
+
+  <div class="panel" id="basic">
+    <div class="kv">
+      <div class="k">工单编号</div><div class="v">12345-0923</div>
+      <div class="k">受理日期</div><div class="v">2026-11-29</div>
+      <div class="k">事项名称</div><div class="v">垃圾清运不及时</div>
+      <div class="k">承办单位</div><div class="v">环卫中心</div>
+      <div class="k">办理状态</div><div class="v">已提交</div>
+      <div class="k">经办人</div><div class="v">王志强</div>
+      <div class="k">联系电话</div><div class="v">13800001111</div>
+    </div>
+  </div>
+
+  <div class="panel timeline">
+    <div>2026-11-29 09:12 受理</div>
+    <div>2026-11-29 14:30 派单至环卫中心</div>
+    <div>2026-11-30 10:05 现场核实</div>
+  </div>
+</body>
+</html>
