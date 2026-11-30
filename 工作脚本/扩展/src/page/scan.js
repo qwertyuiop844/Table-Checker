@@ -50,44 +50,199 @@
     return clean(el.textContent);
   }
 
+  // ------------------------------------------------- 只看"屏幕上真的显示出来的"
+  //
+  // 页面会把整张宽表都渲染在 DOM 里，靠横向滚动容器把看不见的部分裁掉。
+  // 同花顺 F10 的财务表有 85 列期次，屏幕上只有 5 列，但 DOM 里 85 列全在——
+  // 按 DOM 全读，就会把用户根本没看过的 2006 年数据也采进来，
+  // 核对时报出一堆"网页有、台账没有"。
+  //
+  // 规则：
+  //   行 —— 纵向不在视口里就不读。滚下去时监听到变化会再读一屏，累积逻辑照旧。
+  //   列 —— 横向不在视口里就不读。列名跟着列一起走，
+  //         所以只有把表横向滚到那一列，那一列才会出现在结果里。
+  // 表头行例外：它在屏幕外也要读（滚到表格中段时还要靠它认列名）。
+
+  function viewportSize() {
+    const de = (typeof document !== "undefined" && document.documentElement) || {};
+    return {
+      w: global.innerWidth || de.clientWidth || 0,
+      h: global.innerHeight || de.clientHeight || 0,
+    };
+  }
+
+  /**
+   * 真正能看到的那块区域 = 视口 ∩ 所有会裁剪的祖先容器。
+   *
+   * 只看视口是不够的：宽表通常放在一个 overflow:auto 的盒子里，
+   * 盒子宽 620、窗口宽 1650，盒子里第 7 列向右虽然滚出了盒子，
+   * 但它的坐标仍在窗口内——按窗口判断就会把看不见的列当成看得见。
+   */
+  function clipBoxOf(el) {
+    const vs = viewportSize();
+    const box = { left: 0, top: 0, right: vs.w, bottom: vs.h };
+    let n = el && el.parentElement;
+    let depth = 0;
+    while (n && depth < 30) {
+      let st = null;
+      try {
+        st = global.getComputedStyle ? global.getComputedStyle(n) : null;
+      } catch (_) {
+        st = null;
+      }
+      const ox = st && st.overflowX;
+      const oy = st && st.overflowY;
+      const clipsX = ox && ox !== "visible";
+      const clipsY = oy && oy !== "visible";
+      if ((clipsX || clipsY) && n.getBoundingClientRect) {
+        const r = n.getBoundingClientRect();
+        if (clipsX) {
+          box.left = Math.max(box.left, r.left);
+          box.right = Math.min(box.right, r.right);
+        }
+        if (clipsY) {
+          box.top = Math.max(box.top, r.top);
+          box.bottom = Math.min(box.bottom, r.bottom);
+        }
+      }
+      n = n.parentElement;
+      depth++;
+    }
+    return box;
+  }
+
+  function rectOnScreenX(el, box) {
+    if (!el || typeof el.getBoundingClientRect !== "function" || !box) return true;
+    try {
+      const r = el.getBoundingClientRect();
+      return r.right > box.left && r.left < box.right;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function rectOnScreen(el, box) {
+    if (!el || typeof el.getBoundingClientRect !== "function" || !box) return true;
+    try {
+      const r = el.getBoundingClientRect();
+      return r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /** 是不是表头行（<thead> 里的）——表头不算数据，不按视口裁 */
+  function isHeadRow(tr) {
+    let p = tr && tr.parentElement;
+    for (let k = 0; k < 3 && p; k++, p = p.parentElement) {
+      if (p.tagName === "THEAD") return true;
+      if (p.tagName === "TABLE") break;
+    }
+    return false;
+  }
+
+  /**
+   * 按表头那一行算出"哪几列在屏幕上"。
+   * 返回按槽位（colSpan 展开后）的布尔表；整行都不在屏幕上时返回 null，表示不做列裁剪。
+   */
+  function visibleSlots(rowEl, cap, box) {
+    if (!rowEl || !rowEl.children) return null;
+    const slots = [];
+    let ci = 0;
+    for (const cell of rowEl.children) {
+      const tag = cell.tagName;
+      if (tag !== "TD" && tag !== "TH") continue;
+      const span = Math.max(1, parseInt(cell.getAttribute("colspan") || "1", 10) || 1);
+      const on = rectOnScreenX(cell, box);
+      for (let k = 0; k < span && ci < cap; k++, ci++) slots[ci] = on;
+    }
+    return slots.some(Boolean) ? slots : null;
+  }
+
+  /** 把一个 <tr> 拆成「格子 + 它占的槽位」，方便按槽位裁列 */
+  function cellsOfRow(tr, cap) {
+    const parts = [];
+    let ci = 0;
+    const kids = tr.children;
+    for (let c = 0; c < kids.length && parts.length < cap; c++) {
+      const cell = kids[c];
+      const tag = cell.tagName;
+      if (tag !== "TD" && tag !== "TH") continue;
+      const span = Math.max(1, parseInt(cell.getAttribute("colspan") || "1", 10) || 1);
+      const value = cellTextOf(cell);
+      for (let k = 0; k < span && parts.length < cap; k++, ci++) {
+        // 合并单元格占位补空串，保证列下标不串位
+        parts.push({ v: k === 0 ? value : "", slots: [ci] });
+      }
+    }
+    return parts;
+  }
+
+  function clipParts(parts, slots) {
+    if (!slots) return parts.map((p) => p.v);
+    return parts.filter((p) => p.slots.some((i) => slots[i] !== false)).map((p) => p.v);
+  }
+
   // ------------------------------------------------------------------ 取行
   /** 从 <table> 取行。用 .rows 只拿自己的行，避免嵌套表格重复 */
-  function rowsFromTable(table, maxCells) {
+  function rowsFromTable(table, maxCells, opts) {
+    const clip = !(opts && opts.clip === false);
+    const box = clip ? clipBoxOf(table) : null;
     const cap = maxCells || MAX_CELLS_PER_ROW;
+    const trs = [];
+    const all = table.rows || [];
+    for (let i = 0; i < all.length; i++) {
+      if (hasBox(all[i])) trs.push(all[i]);
+    }
+    if (!trs.length) return [];
+
+    const headTr = trs.find(isHeadRow) || trs[0];
+    const slots = clip ? visibleSlots(headTr, cap, box) : null;
+
     const rows = [];
-    const trs = table.rows || [];
+    let offscreen = 0;
     for (let i = 0; i < trs.length && rows.length < MAX_ROWS; i++) {
       const tr = trs[i];
-      if (!hasBox(tr)) continue;
-      const cells = [];
-      const kids = tr.children;
-      for (let c = 0; c < kids.length && cells.length < cap; c++) {
-        const cell = kids[c];
-        const tag = cell.tagName;
-        if (tag !== "TD" && tag !== "TH") continue;
-        // 合并单元格会占位但没内容，按空串补上，保证列下标不串位
-        const span = parseInt(cell.getAttribute("colspan") || "1", 10) || 1;
-        cells.push(cellTextOf(cell));
-        for (let k = 1; k < span && cells.length < cap; k++) cells.push("");
+      const head = tr === headTr || isHeadRow(tr);
+      if (clip && !head && !rectOnScreen(tr, box)) {
+        offscreen++;
+        continue;
       }
+      const cells = clipParts(cellsOfRow(tr, cap), slots);
       if (cells.length) rows.push(cells);
     }
+    // 给上层报"这一屏之外还有多少行"，用于提示用户继续滚
+    rows.offscreen = offscreen;
     return rows;
   }
 
   /** 从一组"行元素"里取行（div 表格：每行是一个 div） */
-  function rowsFromElements(rowEls) {
+  function rowsFromElements(rowEls, opts) {
+    const clip = !(opts && opts.clip === false);
+    const list = (rowEls || []).filter(hasBox);
+    if (!list.length) return [];
+    const box = clip ? clipBoxOf(list[0]) : null;
     const rows = [];
-    for (let i = 0; i < rowEls.length && rows.length < MAX_ROWS; i++) {
+    let offscreen = 0;
+    const head = list[0];
+    const slots = clip ? visibleSlots(head, MAX_CELLS_PER_ROW, box) : null;
+
+    for (let i = 0; i < (rowEls || []).length && rows.length < MAX_ROWS; i++) {
       const rowEl = rowEls[i];
       if (!hasBox(rowEl)) continue;
-      const cells = [];
-      const kids = rowEl.children;
-      for (let c = 0; c < kids.length && cells.length < MAX_CELLS_PER_ROW; c++) {
-        cells.push(cellTextOf(kids[c]));
+      if (clip && rowEl !== head && !rectOnScreen(rowEl, box)) {
+        offscreen++;
+        continue;
       }
+      const parts = [];
+      const kids = rowEl.children;
+      for (let c = 0; c < kids.length && parts.length < MAX_CELLS_PER_ROW; c++) {
+        parts.push({ v: cellTextOf(kids[c]), slots: [c] });
+      }
+      const cells = clipParts(parts, slots);
       if (cells.length >= 2) rows.push(cells);
     }
+    rows.offscreen = offscreen;
     return rows;
   }
 
@@ -487,7 +642,16 @@
             maxCols >= Math.max(3, Math.floor(preferHeaders.length * 0.8))) {
           return { cand: hit, score: scoreRows(hit.rows), preferred: true, synthesizeHeader: true, affinity: 0 };
         }
-        if (scoreRows(hit.rows) >= 12 && (!preferHeaders || preferHeaders.length < 2 || aff >= 0.6)) {
+        // 同一个 DOM 元素就是同一张表。
+        // 宽表横滑之后，屏幕里换成了另外几列，列名自然对不上上一屏——
+        // 这时按"列名相似度"判断会把它当成"换了张表"，直接不采。
+        // 只要还有一列同名（通常是固定的编号列），就认它。
+        const names = candidateHeaderNames(hit) || [];
+        const shared = names.filter((n) => {
+          const t = String(n == null ? "" : n).trim();
+          return t && (preferHeaders || []).some((p) => String(p == null ? "" : p).trim() === t);
+        }).length;
+        if (scoreRows(hit.rows) >= 12 && (!preferHeaders || preferHeaders.length < 2 || aff >= 0.6 || shared >= 1)) {
           return { cand: hit, score: scoreRows(hit.rows), preferred: true, affinity: aff };
         }
       }
@@ -624,6 +788,8 @@
     // 但有些页面（报表、看板）标题占三四行、表头在第 5 行以后，
     // 放宽到 10 跟台账侧保持一致，少一类"页面上读不出表头"。
     let rows = picked.cand.rows;
+    // 这一屏之外还有多少行：先记下来，后面 concat 会把上面的附加属性冲掉
+    const offscreenRows = Number(rows && rows.offscreen) || 0;
     let synthesizedHeader = false;
     if (picked.synthesizeHeader && o.preferHeaders && o.preferHeaders.length) {
       rows = [o.preferHeaders.slice()].concat(rows);
@@ -647,6 +813,12 @@
     }
     if (synthesizedHeader) {
       warnings.push("这一屏表头暂时不可见，已按上一屏锁定的表头恢复读取；请确认列没有发生改版。");
+    }
+    // 只读屏幕上有的：屏幕外的行没读，必须说清楚，否则用户以为漏采了
+    if (offscreenRows > 0) {
+      warnings.push(
+        `这一屏只读了屏幕上看得见的行；页面上另有 ${offscreenRows} 行在屏幕外，滚下去会自动接着采`
+      );
     }
 
     // 每列的名字 / 值类型 / 样本值：后面要靠它跟台账的列配对

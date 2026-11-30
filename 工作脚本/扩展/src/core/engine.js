@@ -133,6 +133,8 @@
       extraInLedger: count(GD.diff.TYPE.EXTRA),
       duplicate: count(GD.diff.TYPE.DUPLICATE),
       unmatched: count(GD.diff.TYPE.UNMATCHED),
+      // 数值一致、只差显示写法（18.50% / 18.5）：单独计数，不算错
+      formatOnly: (built.stats && built.stats.formatOnly) || 0,
       needReview: diffs.filter((d) => d.needReview).length,
       // 老界面沿用这几个名字
       missingInSystem: count(GD.diff.TYPE.EXTRA),

@@ -162,6 +162,8 @@
     .chip.del  { background: #fff3e6; color: #b35c00; }
     .chip.mark { background: #e8f3ff; color: #14508c; }
     .chip.doubt{ background: #f2f3f5; color: #5c6370; }
+    /* 写法不同：不是错，颜色压得最轻 */
+    .chip.note { background: #eef1f5; color: #4a5563; }
 
     .group-title {
       font-size: 11.5px; color: var(--faint); margin: 10px 0 6px;
@@ -177,6 +179,7 @@
     .card.del  { border-left-color: #e08a2e; }
     .card.mark { border-left-color: #1a5fb4; }
     .card.doubt{ border-left-color: #b4b2a9; opacity: .92; }
+    .card.note { border-left-color: #c3ccd6; }
     .card .top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
     .card .tag {
       font-size: 11px; padding: 1px 7px; border-radius: 4px; flex: none;
@@ -295,13 +298,16 @@
     field_mismatch: "mark",
     ambiguous: "doubt",
     duplicate: "doubt",
+    // 写法不同不是错，用最轻的样式，别跟真差异抢注意力
+    format_only: "note",
   };
   const KIND_LABEL = {
-    missing_in_ledger: "Excel 漏录",
-    missing_in_system: "Excel 多录",
+    missing_in_ledger: "漏录",
+    missing_in_system: "忘删",
     field_mismatch: "字段错误",
     ambiguous: "无法匹配",
     duplicate: "重复记录",
+    format_only: "写法不同",
   };
 
   /** 低于这个置信度放进「疑似」区，不混进主列表 */
@@ -339,7 +345,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.9.0"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.10.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -953,13 +959,17 @@
         if (s && s.same) chips.appendChild(el("span", "chip", `一致 ${s.same}`));
         const chipDefs = [
           ["missing_in_ledger", "miss", "漏录"],
-          ["missing_in_system", "del", "多录"],
+          ["missing_in_system", "del", "忘删"],
           ["field_mismatch", "mark", "字段错误"],
           ["duplicate", "doubt", "重复"],
           ["ambiguous", "doubt", "无法匹配"],
         ];
         for (const [k, cls, label] of chipDefs) {
           if (counts[k]) chips.appendChild(el("span", `chip ${cls}`, `${label} ${counts[k]}`));
+        }
+        // 写法不同：diffs 里只有一条汇总，条数看 stats 才是真实处数
+        if (s && s.formatOnly) {
+          chips.appendChild(el("span", "chip note", `写法不同 ${s.formatOnly} 处`));
         }
         if (s && s.needReview) chips.appendChild(el("span", "chip doubt", `需复核 ${s.needReview}`));
         if (s && s.pendingMissingInSystem) {
@@ -1014,7 +1024,11 @@
 
       // 字段错误：把两边原始值并列写出来。一句话里抠两个值太费劲，
       // 而且页面/台账里的文字长度不可控，拼在一句里会被截断。
-      if (d.type === "field_error") {
+      // 只有一处"写法不同"时也这么显示，让用户看清差的是哪一个零。
+      if (
+        d.type === "field_error" ||
+        (d.type === "format_only" && (d.systemValue || d.ledgerValue))
+      ) {
         const vals = el("div", "meta");
         const a = el("div");
         a.append(el("b", null, "网页"), document.createTextNode(" " + (d.systemValue || "（空）")));
@@ -1045,8 +1059,10 @@
 
       if (d.suggestion) box.appendChild(el("div", "sug", "→ " + d.suggestion));
 
-      box.title = "点一下复制工单号";
+      box.title = d.type === "format_only" ? "写法不同的汇总提示" : "点一下复制工单号";
       box.addEventListener("click", () => {
+        // 汇总那条的"编号"是「共 51 处」，复制它没有意义
+        if (d.type === "format_only") return;
         const text = d.orderId || "";
         if (!text) return;
         navigator.clipboard

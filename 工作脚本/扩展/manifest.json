@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "表格核对助手",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "采集网页上的表格、卡片、键值信息，先在预览里确认、修改、补录，再与你自己的 Excel 逐条比对。支持多工作表、字段映射、金额/日期/编号规则与差异证据。全程本地运行，不联网、不改页面。",
   "minimum_chrome_version": "116",
   "icons": {

@@ -127,9 +127,36 @@
 
     const na = normValue(A, type);
     const nb = normValue(B, type);
-    if (na === nb) return { equal: true, how: "exact", sim: 1, needReview: false, note: "" };
+    if (na === nb) {
+      // 归一化之后相等，但原文不一样：多半只是写法不同（18.50% 与 18.5）。
+      // 判一致，同时留个记号，界面把这些归并成一条提示。
+      const numA = GD.columns.parseNum(A);
+      const numB = GD.columns.parseNum(B);
+      const fmtOnly = A !== B && numA !== null && numB !== null && type !== "code";
+      return {
+        equal: true,
+        how: "exact",
+        sim: 1,
+        needReview: false,
+        formatOnly: fmtOnly,
+        note: fmtOnly ? "数值相同，只是显示位数/写法不同" : "",
+      };
+    }
 
-    if (type === "number") {
+    /**
+     * 数字优先：只要两边都能当成数读，就按数比，不管这一列被推断成什么类型。
+     *
+     * 一开始只在 type === "number" 时才走这里，结果财务表里混着 "--" 的行
+     * 会把整列的比例压到 80% 以下，列被推断成"短文本"，
+     * 于是 18.50% 与 18.5、3.5600 与 3.56 全落到文字比较，
+     * 一条条报"写法接近但不完全一致"——一次核对刷出五十多条噪声。
+     *
+     * 编号、电话、日期不在这里处理：编号按字符比，否则 0012 与 12 会被当成一样。
+     */
+    // 带前导零的值不当数字比：0012 与 12 是两个编号，不是一个数
+    const leadZero = (s) => /^0\d+$/.test(s.replace(/[,，\s]/g, ""));
+
+    if (type !== "code" && type !== "phone" && type !== "date" && !leadZero(A) && !leadZero(B)) {
       const x = GD.columns.parseNum(A);
       const y = GD.columns.parseNum(B);
       if (x !== null && y !== null) {
@@ -138,7 +165,18 @@
         // 一边百分比一边小数：6.45% 与 0.0645 是同一个数
         const xx = pa ? x / 100 : x;
         const yy = pb ? y / 100 : y;
-        if (numEqual(xx, yy)) return { equal: true, how: "number", sim: 1, needReview: false, note: "" };
+        if (numEqual(xx, yy)) {
+          return {
+            equal: true,
+            how: "number",
+            sim: 1,
+            needReview: false,
+            // 数一样、字不一样：18.50% 与 18.5、3.5600 与 3.56。
+            // 判一致，但留个记号，界面上把这些归并成一条提示，不逐条刷屏。
+            formatOnly: A !== B,
+            note: A !== B ? "数值相同，只是显示位数/写法不同" : "",
+          };
+        }
         return {
           equal: false,
           how: "number",

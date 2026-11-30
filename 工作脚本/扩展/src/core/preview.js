@@ -38,6 +38,37 @@
     }));
   }
 
+  /**
+   * 合并两批字段：新值有内容就覆盖，新值是空就保留旧值。
+   *
+   * 只读屏幕上有的之后，每一屏只带一部分列——横滑到右边时，
+   * 左边那几列在这一屏是空的。若直接整批替换，往右滑一次
+   * 就把前面采到的值全抹了，回到左边又得重采。
+   */
+  function mergeFields(oldList, newList) {
+    const a = oldList || [];
+    const b = newList || [];
+    const n = Math.max(a.length, b.length);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const o = a[i];
+      const s = b[i];
+      const nv = String((s && s.v) == null ? "" : s.v);
+      const ov = String((o && o.v) == null ? "" : o.v);
+      const v = nv || ov;
+      const base = s || o || { k: "", ci: i, v: "", raw: "" };
+      out.push({
+        k: base.k,
+        ci: base.ci === undefined ? i : base.ci,
+        v,
+        raw: base.raw === undefined ? v : base.raw || v,
+        role: base.role,
+        edited: !!(base.edited || (o && o.edited)),
+      });
+    }
+    return out;
+  }
+
   function cloneRecord(r) {
     return {
       rid: r.rid,
@@ -142,6 +173,24 @@
         added++;
         continue;
       }
+
+      /**
+       * 行号被复用了：rid 由「来源 + 表格路径 + 页号 + 行号」组成，
+       * 虚拟列表滚动半屏时页号不变、行号又从 1 开始，
+       * 新一屏的第 1 行会和上一屏第 1 行撞同一个 rid。
+       * 撞上但编号不同、内容也不同 —— 那是另一条记录，不能拿它覆盖旧的，
+       * 否则滚过去的记录会一条条消失，最后核对时全被当成"忘删"。
+       */
+      const oldId = (hit.id && String(hit.id.raw || "").trim()) || "";
+      const newId = (r.id && String(r.id.raw || "").trim()) || "";
+      if (!hit.pinned && oldId && newId && oldId !== newId && fieldsText(hit) !== fieldsText(r)) {
+        pv.seq = (pv.seq || 0) + 1;
+        r.rid = `${r.rid}~${pv.seq}`;
+        pv.records.push(r);
+        added++;
+        continue;
+      }
+
       if (hit.pinned) {
         // 人工改过：留一份自动识别的值供对照，但不覆盖
         hit.auto = hit.auto || {
@@ -162,7 +211,9 @@
       // 只有内容真的变了才算一次更新。页面每秒重绘一次、每绘一次都算"变了"的话，
       // 用户的确认会被自己反复作废，最后只能一直点确认。
       const before = `${fieldsText(hit)}|${hit.conf}|${hit.id && hit.id.raw}`;
-      hit.fields = r.fields;
+      // 只读屏幕上有的之后，每一屏只带一部分列（横滑过去的那几列这一屏是空的）。
+      // 新值是空、旧值有内容就保留旧值，否则往右滑一下就把左边采到的列清空了。
+      hit.fields = mergeFields(hit.fields, r.fields);
       hit.id = r.id;
       hit.conf = r.conf;
       hit.review = r.review;

@@ -352,7 +352,7 @@ function webRecords() {
   const stRow = fs2.rows.find((r) => r[1] === "状态");
   ok(stRow && stRow[2] === "待处理" && stRow[3] === "已提交", "报告里网页值与台账值分列", stRow);
   const sumRows = sheets[0].rows.map((r) => r.join(""));
-  ok(sumRows.some((t) => t.indexOf("Excel 漏录") >= 0 && t.indexOf("1 条") >= 0), "汇总里写明漏录 1 条");
+  ok(sumRows.some((t) => t.indexOf("漏录") >= 0 && t.indexOf("1 条") >= 0), "汇总里写明漏录 1 条");
 
   console.log(`\n结果：${pass} 项通过，${fail} 项失败\n`);
   process.exit(fail ? 1 : 0);

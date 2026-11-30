@@ -29,15 +29,18 @@
     EXTRA: "extra_in_ledger",
     DUPLICATE: "duplicate",
     UNMATCHED: "unmatched",
+    // 不是"错"，只是两边写法不同（18.50% 与 18.5）。数值一致，归并成一条提示。
+    FORMAT: "format_only",
   };
 
   const TYPE_CN = {
     same: "完全一致",
     field_error: "字段内容错误",
-    missing_in_ledger: "Excel 漏录",
-    extra_in_ledger: "Excel 多录",
+    missing_in_ledger: "漏录",
+    extra_in_ledger: "忘删",
     duplicate: "重复记录",
     unmatched: "无法匹配",
+    format_only: "只是写法不同",
   };
 
   /** 给界面分组用（老版本的四个 kind 仍然保留，避免面板和旧报告改不动） */
@@ -47,6 +50,7 @@
     extra_in_ledger: "missing_in_system",
     duplicate: "duplicate",
     unmatched: "ambiguous",
+    format_only: "format_only",
   };
 
   const cell = (rec, ci) => {
@@ -121,6 +125,8 @@
     let same = 0;
     let fuzzy = 0;
     let comparedCells = 0;
+    /** 数值相同、写法不同的格子先攒着，最后归并成一条，不逐条刷屏 */
+    const formatOnly = [];
 
     // "这一条是谁"要用匹配键那一列（编号），不能用第一个内容列。
     // 否则多录/漏录的标题会变成电话号码，用户根本对不上是哪一条。
@@ -145,6 +151,18 @@
         comparedCells++;
         if (r.equal) {
           if (r.how === "fuzzy") fuzzy++;
+          if (r.formatOnly) {
+            formatOnly.push({
+              orderId: s.orderId || cell(s, keySysCi),
+              fieldName: p.sysName || p.ledName || "",
+              sysValue: sv,
+              ledValue: lv,
+              ledgerRow: l.rowIndex || 0,
+              ledgerColumn: p.ledName || p.sysName || "",
+              systemOrder: s,
+              ledgerOrder: l,
+            });
+          }
           continue;
         }
         bad++;
@@ -212,6 +230,73 @@
       } else if (pair.dup) {
         diffs.push(duplicateDiff(pair, m, compare, false, keyLedCi, keyName));
       }
+    }
+
+    // ---------------- 只是写法不同（数值一致）：归并成一条 ----------------
+    //
+    // 18.50% 与 18.5、3.5600 与 3.56 这类，数值是一样的，不该算错。
+    // 但用户仍然想知道"台账里有两成没保留位数"——所以留一条提示：
+    //   只有一处 → 单独说清是哪一格（可能就是忘了保留位数）；
+    //   多处     → 合并成一条，写清多少处、涉及哪些字段，不逐条刷屏。
+    if (formatOnly.length) {
+      const fieldNames = [];
+      for (const f of formatOnly) {
+        if (f.fieldName && fieldNames.indexOf(f.fieldName) < 0) fieldNames.push(f.fieldName);
+      }
+      const samples = formatOnly.slice(0, 3).map(
+        (f) => `「${clip(f.sysValue, 12) || "空"}」/「${clip(f.ledValue, 12) || "空"}」`
+      );
+      const onlyOne = formatOnly.length === 1;
+      const one = formatOnly[0];
+
+      diffs.push({
+        type: TYPE.FORMAT,
+        kind: KIND_OF.format_only,
+        orderId: onlyOne ? one.orderId : `共 ${formatOnly.length} 处`,
+        field: onlyOne
+          ? {
+              name: one.fieldName,
+              sysName: one.fieldName,
+              ledName: one.ledgerColumn,
+              ledCi: -1,
+            }
+          : { name: fieldNames.join("、"), sysName: "", ledName: "", ledCi: -1 },
+        systemValue: onlyOne ? one.sysValue : "",
+        ledgerValue: onlyOne ? one.ledValue : "",
+        how: "number",
+        ruleNote: "数值相同，只是显示位数/写法不同，按一致处理",
+        needReview: false,
+        confidence: 1,
+        message: onlyOne
+          ? `「${one.fieldName}」数值一样、写法不同：网页「${clip(one.sysValue, 20)}」，台账「${clip(one.ledValue, 20)}」`
+          : `${formatOnly.length} 处只是显示位数不同（如 ${samples.join("、")}），数值都一样`,
+        suggestion: onlyOne
+          ? `只有这一处，可能是台账忘了保留位数；不影响数值，确认一下要不要统一写法`
+          : `涉及 ${fieldNames.length} 个字段：${clip(fieldNames.join("、"), 60)}。数值都一致，不用改数；` +
+            `要统一的话，把台账这几列的显示位数设成和网页一致`,
+        evidence: onlyOne
+          ? {
+              system: systemEvidence(one.systemOrder),
+              ledger: ledgerEvidence(one.ledgerOrder, one.ledgerOrder ? 0 : 0, one.ledgerColumn),
+              rule: "数值相同，只是写法不同",
+            }
+          : {
+              system: systemEvidence(formatOnly[0].systemOrder),
+              ledger: null,
+              rule: "数值相同，只是写法不同",
+            },
+        formatGroup: {
+          count: formatOnly.length,
+          fields: fieldNames,
+          samples: formatOnly.slice(0, 20).map((f) => ({
+            orderId: f.orderId,
+            field: f.fieldName,
+            systemValue: f.sysValue,
+            ledgerValue: f.ledValue,
+            ledgerRow: f.ledgerRow,
+          })),
+        },
+      });
     }
 
     // 没有配对的重复组（两边条数不同但某一边完全没配上）
@@ -310,6 +395,8 @@
       extraInLedger: count(TYPE.EXTRA),
       duplicate: count(TYPE.DUPLICATE),
       unmatched: count(TYPE.UNMATCHED),
+      // 数值一致、只差写法：单独计数，不进「字段错误」
+      formatOnly: formatOnly.length,
       needReview: diffs.filter((d) => d.needReview).length,
       comparedFields: compare.length,
       comparedCells,

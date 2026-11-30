@@ -84,7 +84,10 @@
     .hd {
       display: flex; align-items: center; gap: 10px;
       padding: 13px 16px; border-bottom: 1px solid var(--line); flex: none;
+      cursor: grab; user-select: none;
     }
+    /* 拖动中的鼠标形态，顺便关掉文字选中，否则拖一下就把标题选中了 */
+    .box.dragging, .box.dragging .hd { cursor: grabbing; }
     .hd .t { font-size: 15px; font-weight: 600; flex: none; }
     .hd .sub { font-size: 12px; color: var(--muted); flex: 1; min-width: 0;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -321,6 +324,54 @@
     const btnX = el("button", "x", "×");
     btnX.title = "关闭预览（不确认，核对不会开始）";
     hd.append(title, sub, btnX);
+
+    /**
+     * 标题栏拖动。
+     *
+     * 浮层默认在屏幕正中，但它要盖住半张表——用户核对到某一行想回头看页面，
+     * 或者「下一页」正好在浮层底下，就必须能把它挪开。
+     * 用 pointer 事件而不是 mouse：触屏板/触控屏也能拖。
+     */
+    let drag = null;
+    const endDrag = (e) => {
+      if (!drag) return;
+      drag = null;
+      box.classList.remove("dragging");
+      try {
+        hd.releasePointerCapture(e.pointerId);
+      } catch (_) {
+        /* 指针已经释放过就算了 */
+      }
+    };
+    hd.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      const r = box.getBoundingClientRect();
+      // 先落成 left/top 的像素值：类里是 translate(-50%,-50%)，直接改 left 会打架
+      box.style.transform = "none";
+      box.style.left = r.left + "px";
+      box.style.top = r.top + "px";
+      box.classList.add("dragging");
+      drag = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, w: r.width, h: r.height };
+      try {
+        hd.setPointerCapture(e.pointerId);
+      } catch (_) {
+        /* 拿不到捕获也能拖，只是快速甩出窗口时会跟丢 */
+      }
+      e.preventDefault();
+    });
+    hd.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const maxL = Math.max(0, (global.innerWidth || 0) - drag.w);
+      const maxT = Math.max(0, (global.innerHeight || 0) - drag.h);
+      // 夹在视口里：拖出去就找不回来了，尤其窗口变小之后
+      const l = Math.min(maxL, Math.max(0, drag.left + (e.clientX - drag.x)));
+      const t = Math.min(maxT, Math.max(0, drag.top + (e.clientY - drag.y)));
+      box.style.left = l + "px";
+      box.style.top = t + "px";
+    });
+    hd.addEventListener("pointerup", endDrag);
+    hd.addEventListener("pointercancel", endDrag);
 
     // 计数
     const statsBar = el("div", "stats");
@@ -908,6 +959,17 @@
         : "";
       box.classList.toggle("open", open);
       mask.classList.toggle("open", open);
+      // 上次拖到过右边、这次窗口变小了：拉回可视区，别让浮层露半个在外面
+      if (open && box.style.left) {
+        const w = box.offsetWidth || 0;
+        const h = box.offsetHeight || 0;
+        const maxL = Math.max(0, (global.innerWidth || 0) - w);
+        const maxT = Math.max(0, (global.innerHeight || 0) - h);
+        const l = Math.min(maxL, Math.max(0, parseFloat(box.style.left) || 0));
+        const t = Math.min(maxT, Math.max(0, parseFloat(box.style.top) || 0));
+        box.style.left = l + "px";
+        box.style.top = t + "px";
+      }
     }
 
     // ---------- 事件 ----------

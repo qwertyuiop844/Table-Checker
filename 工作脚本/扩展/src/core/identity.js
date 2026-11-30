@@ -43,19 +43,37 @@
 
   /**
    * 给一批记录填身份。
-   * ctx.path 是表格元素的 DOM 路径，ctx.page 是逻辑页号——
-   * 少了任何一个，翻页后都会把新页的记录当成旧页的重扫。
+   *
+   * 有编号的记录按编号认身份，没有编号的才退回"路径 + 页号 + 行号"。
+   *
+   * 为什么不能一律用位置：
+   *   虚拟列表只渲染可视行，滚动半屏时行号又从 1 开始，
+   *   于是新一屏第 1 行和上一屏第 1 行撞同一个身份，前面的记录被覆盖掉。
+   *   实测 7 条只剩 3 条，核对时全被当成"忘删"。
+   *   编号是页面自己给的稳定标识，用它认人就不会因为滚动而错位。
+   *
+   * 同一个编号在同一屏出现两次是合法的两条记录（同客户多笔），
+   * 所以编号后面还带一个"本屏第几次出现"的序号。
    */
   function assignRids(list, ctx) {
     ctx = ctx || {};
     const base = [ctx.source || "system", ctx.path || "", Number(ctx.page) || 1].join("\u0001");
     const used = new Set();
+    const seenId = new Map();
     (list || []).forEach((r, i) => {
       if (!r) return;
-      const row = (r.origin && Number(r.origin.row)) || i + 1;
-      let id = rid([base, row, i]);
+      const rawId = (r.id && String(r.id.raw == null ? "" : r.id.raw).trim()) || "";
+      let id;
+      if (rawId) {
+        const n = seenId.get(rawId) || 0;
+        seenId.set(rawId, n + 1);
+        id = rid([ctx.source || "system", "id", rawId, n]);
+      } else {
+        const row = (r.origin && Number(r.origin.row)) || i + 1;
+        id = rid([base, row, i]);
+      }
       let salt = 0;
-      while (used.has(id)) id = rid([base, row, i, ++salt]);
+      while (used.has(id)) id = rid([base, i, rawId, ++salt]);
       used.add(id);
       r.rid = id;
     });

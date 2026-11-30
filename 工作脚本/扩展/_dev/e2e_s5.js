@@ -342,7 +342,7 @@ function sheetNamesOf(file) {
     ok(s.ledgerCount === EXPECT.ledgerCount, `台账 ${EXPECT.ledgerCount} 条`, s.ledgerCount);
     ok(s.same === EXPECT.same, `完全一致 ${EXPECT.same} 条`, s.same);
     ok(s.missingInLedger === EXPECT.missingInLedger, `Excel 漏录 ${EXPECT.missingInLedger} 条（004 没录）`, s.missingInLedger);
-    ok(s.extraInLedger === EXPECT.extraInLedger, `Excel 多录 ${EXPECT.extraInLedger} 条（098/099）`, s.extraInLedger);
+    ok(s.extraInLedger === EXPECT.extraInLedger, `忘删 ${EXPECT.extraInLedger} 条（098/099）`, s.extraInLedger);
     ok(s.fieldError === EXPECT.fieldError, `字段错误 ${EXPECT.fieldError} 条（003 状态 / 006 诉求）`, s.fieldError);
     ok(s.duplicate === EXPECT.duplicate, `重复记录 ${EXPECT.duplicate} 条（005 录两遍）`, s.duplicate);
     ok(s.unmatched === 0, "没有硬配（无法匹配 0 条）", s.unmatched);
@@ -354,8 +354,8 @@ function sheetNamesOf(file) {
     ok(chips.some((t) => t.includes(`一致 ${EXPECT.same}`)), "面板 chip：一致 7", chipText);
     ok(chips.some((t) => t.includes(`漏录 ${EXPECT.missingInLedger}`)), "面板 chip：漏录 1", chipText);
     ok(
-      chips.some((t) => t.includes(`多录 ${EXPECT.extraInLedger}`)),
-      "面板 chip：多录 2",
+      chips.some((t) => t.includes(`忘删 ${EXPECT.extraInLedger}`)),
+      "面板 chip：忘删 2",
       { chips, kinds: got.kinds, types: got.types }
     );
     ok(chips.some((t) => t.includes(`字段错误 ${EXPECT.fieldError}`)), "面板 chip：字段错误 2", chipText);
@@ -419,10 +419,10 @@ function sheetNamesOf(file) {
     );
 
     const miss = cards.find((c) => c.oid === "GD20241126004");
-    ok(miss && miss.tag === "Excel 漏录", "004 判成「Excel 漏录」", miss && miss.tag);
+    ok(miss && miss.tag === "漏录", "004 判成「漏录」", miss && miss.tag);
     ok(miss && !miss.need, "漏录不需要人工复核（编号明确缺失）", miss && miss.need);
 
-    const extras = cards.filter((c) => c.tag === "Excel 多录").map((c) => c.oid).sort();
+    const extras = cards.filter((c) => c.tag === "忘删").map((c) => c.oid).sort();
     ok(
       JSON.stringify(extras) === JSON.stringify(["GD20241125098", "GD20241125099"]),
       "多录的标题用的是台账编号（098 / 099），不是电话",

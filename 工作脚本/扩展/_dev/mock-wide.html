@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>宽表：只读屏幕上有的（测试用）</title>
+<style>
+  body { margin: 0; font: 13px/1.6 "Microsoft YaHei", system-ui, sans-serif; background: #f5f6f8; }
+  h1 { font-size: 15px; margin: 0; padding: 12px 16px; background: #fff; font-weight: 600; }
+  .tip { padding: 6px 16px 0; color: #6b7280; font-size: 12px; }
+  .box {
+    width: 620px; height: 380px; overflow: auto; margin: 10px 16px;
+    border: 1px solid #d6d9de; background: #fff;
+  }
+  table { border-collapse: collapse; table-layout: fixed; }
+  th, td {
+    border: 1px solid #e3e6ea; padding: 4px 8px; width: 110px;
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  thead th { background: #eef1f5; position: sticky; top: 0; z-index: 2; }
+  th:first-child, td:first-child {
+    position: sticky; left: 0; background: #fff; z-index: 3; width: 100px; font-weight: 600;
+  }
+  thead th:first-child { background: #e6eaf0; z-index: 4; }
+</style>
+</head>
+<body>
+<h1>宽表：24 列 × 60 行（左侧编号列固定，右侧横向滚动）</h1>
+<div class="tip">屏幕上只看得到 6 列、14 行左右。采集时不该把屏幕外的行列读进来。</div>
+<div class="box" id="box">
+  <table id="t"><thead><tr></tr></thead><tbody></tbody></table>
+</div>
+<script>
+  var dates = [];
+  for (var i = 0; i < 23; i++) {
+    var d = new Date(Date.UTC(2026, 8, 30 - i * 91));
+    dates.push(d.toISOString().slice(0, 10));
+  }
+  var th = document.querySelector("thead tr");
+  th.innerHTML = "<th>工单编号</th>" + dates.map(function (d) { return "<th>" + d + "</th>"; }).join("");
+
+  var tb = document.querySelector("tbody");
+  var html = "";
+  for (var r = 1; r <= 60; r++) {
+    var id = "W" + String(r).padStart(4, "0");
+    html += "<tr><td>" + id + "</td>";
+    for (var c = 0; c < dates.length; c++) {
+      html += "<td>" + (r * 1.5 + c).toFixed(2) + "</td>";
+    }
+    html += "</tr>";
+  }
+  tb.innerHTML = html;
+</script>
+</body>
+</html>

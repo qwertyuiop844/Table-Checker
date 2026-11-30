@@ -340,11 +340,14 @@
     sum.push([]);
     sum.push(["差异汇总", ""]);
     sum.push(["　字段内容错误", `${s.fieldError} 条`]);
-    sum.push(["　Excel 漏录（该补）", `${s.missingInLedger} 条`]);
-    sum.push(["　Excel 多录（该删）", `${s.extraInLedger} 条`]);
+    sum.push(["　漏录（该补录）", `${s.missingInLedger} 条`]);
+    sum.push(["　忘删（该删除）", `${s.extraInLedger} 条`]);
     sum.push(["　重复记录", `${s.duplicate} 条`]);
     sum.push(["　无法匹配（需人工判断）", `${s.unmatched} 条`]);
     sum.push(["　需要人工复核", `${s.needReview} 条`]);
+    if (s.formatOnly) {
+      sum.push(["　只是写法不同（数值一致）", `${s.formatOnly} 处，已按一致处理`]);
+    }
     sum.push([]);
     sum.push(["匹配依据", keys.length ? keys.map((f) => `${f.sysName} ↔ ${f.ledName}`).join(" + ") : "（未指定）"]);
     sum.push(["核对字段", cmp.length ? cmp.map((f) => `${f.sysName} ↔ ${f.ledName}`).join("；") : "（无）"]);
@@ -374,6 +377,26 @@
         ]);
       }
       sheets.push({ name: "字段错误", rows, widths: [18, 14, 26, 26, 22, 8, 18, 22, 46] });
+    }
+
+    // ---------------- 写法不同（数值一致，不算错） ----------------
+    const fmt = result.diffs.find((d) => d.type === "format_only");
+    if (fmt && fmt.formatGroup) {
+      const g = fmt.formatGroup;
+      const rows = [["编号", "字段", "网页值", "台账值", "台账行", "说明"]];
+      for (const x of g.samples || []) {
+        rows.push([
+          x.orderId || "",
+          x.field || "",
+          x.systemValue || "",
+          x.ledgerValue || "",
+          x.ledgerRow || "",
+          "数值相同，只是显示位数/写法不同，已按一致处理",
+        ]);
+      }
+      const rest = (g.count || 0) - (g.samples || []).length;
+      if (rest > 0) rows.push([`…另有 ${rest} 处`, "", "", "", "", "同上，按一致处理"]);
+      sheets.push({ name: "写法不同", rows, widths: [18, 22, 20, 20, 10, 44] });
     }
 
     // ---------------- 漏录 ----------------
