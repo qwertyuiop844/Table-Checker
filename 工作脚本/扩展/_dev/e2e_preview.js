@@ -18,7 +18,10 @@ const { CDP } = require("./cdp");
 const PORT = Number(process.argv[2] || 9251);
 const BASE = "http://127.0.0.1:8765";
 const EXT = path.resolve(__dirname, "..");
-const LEDGER = path.resolve(__dirname, "台账_翻页滑动.xlsx");
+// 台账要和 mock-gongdan 的列真的对得上：S5 之后如果列对不上（以前那本
+// 「编号/名称/数量/单价」的通用台账），引擎会拒绝出结论——这是对的，
+// 但这份测试要验的是预览流程，所以用结构一致的 11 月台账。
+const LEDGER = path.resolve(__dirname, "台账_e2e.xlsx");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0;
@@ -141,7 +144,7 @@ async function loadLedger(p) {
     throw new Error("没有拦截到文件选择框（点击后 file input 数=" + made + "）");
   }
   await p.send("DOM.setFileInputFiles", { files: [LEDGER], backendNodeId: opened.backendNodeId });
-  await waitFor(p, `${panelText(".row .v")}.includes('台账_翻页滑动')`, 8000, "台账读入");
+  await waitFor(p, `${panelText(".row .v")}.includes('台账_e2e')`, 8000, "台账读入");
 }
 
 /** 打开预览并等它画出来 */

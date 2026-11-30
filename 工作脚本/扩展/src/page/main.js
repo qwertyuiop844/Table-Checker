@@ -25,6 +25,7 @@
   const BALL_KEY = "ball_pos";
   const HINT_KEY = "hint_drag_shown";
   const MUTATION_DEBOUNCE_MS = 700;
+  const MAP_KEY = "field_mappings";   // 字段映射（按"台账列名 + 页面列名"存档）
 
   const state = {
     ui: null,
@@ -47,7 +48,11 @@
     pageInfo: null,       // 上一屏的分页文字与编号集合，用来判"换页了没有"
     recordStats: null,    // 本屏记录数 / 页号 / 换页判定依据（调试与提示用）
     sysSig: "",          // 页面列名指纹：换了表就作废手动配对
-    forcedPairs: null,   // 用户手动指定的 [{sysCi, ledCi}]，null = 全自动
+    forcedPairs: null,   // 旧版手动配对（保留字段，S5 起由 mapping 取代）
+    // ---- 字段映射（S5）：网页字段 ↔ 台账列，可保存复用
+    mapping: null,
+    savedMaps: {},       // chrome.storage 里读出来的历史映射
+    allSheets: [],       // 台账文件里所有能读出数据的工作表
     pageWarnings: [],    // 上一次扫描的提示，手动重算时要一并带上
     busy: false,
     userPicked: false,   // 用户手动选过台账之后，就不再让「恢复上次」插一脚
@@ -88,6 +93,29 @@
   }
 
   // ------------------------------------------------------------ 台账
+  /** 模型 → state.ledger 需要的形状（老代码还按 columnMeta/orders 取值） */
+  function makeLedger(name, model) {
+    const keyCi = (model.keyGuess && model.keyGuess.fields) || [];
+    return {
+      name,
+      model,
+      sheet: model.name,
+      headerIndex: model.headerIndex,
+      keyColumn: keyCi[0] != null ? keyCi[0] : -1,
+      keyColumnName: (model.keyGuess && model.keyGuess.name) || "",
+      columnMeta: model.columns || [],
+      // 老接口的浅垫片：还有几处代码按 orders 取行号/单元格
+      orders: (model.records || []).map((r) => ({
+        orderId: String(r.cells[keyCi[0] != null ? keyCi[0] : 0] || ""),
+        cells: r.cells,
+        rowIndex: r.rowIndex,
+        source: "ledger",
+      })),
+      warnings: model.warnings,
+    };
+  }
+
+  /** 台账读进来之后：挑工作表、建模型、清掉上一轮的核对状态 */
   async function loadLedgerBuffer(buffer, name, opts) {
     const o = opts || {};
     const wb = await GD.xlsx.read(buffer);
@@ -98,45 +126,28 @@
     if (o.fromRestore && state.userPicked) return;
 
     // 一个工作簿常常有好几张表（封面、汇总、说明、真正的数据）。
-    // 不猜"第一张就是数据"，每张都试一遍，取能读出最多记录的那张。
-    let sheet = null;
-    let parsed = null;
-    for (const sh of wb.sheets) {
-      const p = GD.ledger.parseRows(sh.rows, { source: "ledger" });
-      if (!parsed || p.orders.length > parsed.orders.length) {
-        sheet = sh;
-        parsed = p;
-      }
-    }
-    if (wb.sheets.length > 1) {
-      parsed.warnings.push(`这个文件有 ${wb.sheets.length} 个工作表，用的是「${sheet.name}」`);
-    }
-
-    if (!parsed.orders.length) {
-      // 把"到底为什么读不出来"说清楚：是没找到表头，还是找到了但没有能对齐的列
-      const detail = (parsed.warnings || [])
-        .filter((w) => w && !w.includes("不参与比对"))
-        .slice(0, 2)
-        .join("；");
+    // 不猜"第一张就是数据"，每张都试一遍，取能读出最多记录的那张；
+    // 用户指定过工作表就优先它（在同一个文件里换表）。
+    const cands = GD.workbook.candidates(wb);
+    const usable = cands.filter((c) => c.model && c.orderCount > 0);
+    if (!usable.length) {
+      const first = (cands.find((c) => c.model && c.model.warnings.length) || {}).model;
+      const detail = first ? first.warnings.slice(0, 2).join("；") : "";
       throw new Error(
         detail ||
           "这份表里没读到数据。请确认表头行下面有内容，且有一列每行都不同（编号 / 单号 / 序号）。"
       );
     }
+    const wanted = o.sheetName || (state.ledger && state.ledger.name === name ? state.ledger.sheet : "");
+    const pick = usable.find((c) => c.sheet.name === wanted) || usable[0];
+    const model = pick.model;
 
-    // 每列的名字/类型/样本值：跟页面上的列配对时要用
-    const columnMeta = GD.columns ? GD.columns.columnMeta(sheet.rows, parsed.headerIndex) : [];
+    state.allSheets = usable.map((c) => ({ name: c.sheet.name, count: c.orderCount }));
+    // 换文件才清空映射；同一个文件里换工作表按新表的签名重新取映射
+    if (!state.ledger || state.ledger.name !== name) state.mapping = null;
 
-    state.ledger = {
-      name,
-      orders: parsed.orders,
-      sheet: sheet.name,
-      headerIndex: parsed.headerIndex,
-      keyColumn: parsed.keyColumn,
-      keyColumnName: parsed.keyColumnName || "",
-      columnMeta,
-      warnings: parsed.warnings,
-    };
+    state.ledgerBuffer = buffer;   // 换工作表时还要重新解一遍，留着原件
+    state.ledger = makeLedger(name, model);
 
     state.session.clear();
     state.rounds = 0;
@@ -146,21 +157,19 @@
     state.tableEl = null;
     state.tableHeaders = [];
     state.result = null;
-    // 换了台账 → 列号的含义全变了，手动配对必须作废，否则会安静地比错列
     state.forcedPairs = null;
     state.sysSig = "";
     state.sysMeta = [];
+    state.sysHeaders = [];
     state.sysKey = -1;
     state.pageWarnings = [];
-    // 换了台账 = 新的一轮识别，统一记录也要从零开始
     state.records = [];
     state.pageNo = 1;
     state.pageInfo = null;
     state.recordStats = null;
-    // 预览里的人工修改是针对上一轮采集的，换台账后对齐键的含义可能都变了，一并清掉
     state.pv = GD.preview ? GD.preview.create() : null;
 
-    state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
+    state.ui.setLedger(name, model.orderCount, model.keyGuess ? model.keyGuess.name : "");
     state.ui.setSession({ count: 0 });
     state.ui.renderResult(null);
     state.ui.setPage("尚未识别", "empty");
@@ -168,19 +177,87 @@
     state.ui.closePairEditor();
     state.ui.setPairEditor(null);
 
-    // 顺手先跟当前页配一次列，让用户马上看到"它打算比哪几列"
+    // 顺手先跟当前页配一次，让用户马上看到"它打算比哪几列"
     try {
       const probe = GD.scan.readPage();
       if (probe.ok) buildPairs(probe.info);
     } catch (e) {
-      // 配对只是预告，失败不影响稍后的核对
+      // 映射只是预告，失败不影响稍后的核对
     }
 
-    if (parsed.warnings.length) {
-      state.ui.toast(parsed.warnings[0]);
-    } else {
-      const by = parsed.keyColumnName ? `，按「${parsed.keyColumnName}」对齐` : "";
-      state.ui.toast(`已读入 ${parsed.orders.length} 条${by}`);
+    const sheetNote =
+      wb.sheets.length > 1
+        ? `这个文件有 ${usable.length} 张能用的表，当前用「${model.name}」`
+        : "";
+    const warn = model.warnings[0] || sheetNote;
+    if (warn) state.ui.toast(warn);
+    else {
+      const by = model.keyGuess && model.keyGuess.name ? `，按「${model.keyGuess.name}」匹配` : "";
+      state.ui.toast(`已读入 ${model.orderCount} 条${by}`);
+    }
+  }
+
+  /**
+   * 在同一个文件里换工作表。
+   * 采集到的网页记录不动（它跟台账没关系），只换比对基准并重算。
+   */
+  async function switchSheet(name) {
+    if (!state.ledger || !state.ledgerBuffer || !name) return;
+    if (state.ledger.sheet === name) return;
+    try {
+      const wb = await GD.xlsx.read(state.ledgerBuffer);
+      const hit = GD.workbook.candidates(wb).find(
+        (c) => c.sheet.name === name && c.model && c.orderCount > 0
+      );
+      if (!hit) {
+        toast(`「${name}」里没读到数据行`);
+        return;
+      }
+      state.ledger = makeLedger(state.ledger.name, hit.model);
+      // 换了表 → 列全变了，映射必须重建（存过的映射会按新签名自动找回来）
+      state.mapping = null;
+      state.ui.setLedger(state.ledger.name, hit.model.orderCount, hit.model.keyGuess.name);
+      refreshPairs();
+      if (state.result) runEngine({ quiet: true });
+      toast(`换成「${name}」，读到 ${hit.model.orderCount} 条`);
+    } catch (e) {
+      toast("换工作表失败：" + ((e && e.message) || ""));
+    }
+  }
+
+  async function loadSavedMaps() {
+    try {
+      const got = await chrome.storage.local.get(MAP_KEY);
+      state.savedMaps = (got && got[MAP_KEY]) || {};
+    } catch (e) {
+      state.savedMaps = {};
+    }
+  }
+
+  /** 把当前映射存下来，下次打开同一份台账自动套用 */
+  async function persistMapping() {
+    const m = ensureMapping();
+    if (!m || !state.ledger) {
+      toast("现在还没有可保存的映射");
+      return;
+    }
+    const key = mappingKey(state.ledger.model);
+    const all = Object.assign({}, state.savedMaps || {});
+    all[key] = GD.mapping.serialize(m);
+
+    // 只留最近 20 份：storage 有配额，映射再多也用不上，
+    // 但用户可能长期维护好几张不同的表，所以不能只留一份。
+    const keys = Object.keys(all);
+    if (keys.length > 20) {
+      keys.sort((a, b) => (all[a].savedAt || 0) - (all[b].savedAt || 0));
+      for (const k of keys.slice(0, keys.length - 20)) delete all[k];
+    }
+    state.savedMaps = all;
+    try {
+      await chrome.storage.local.set({ [MAP_KEY]: all });
+      toast("字段映射已保存，下次打开这份台账自动套用");
+    } catch (e) {
+      toast("映射没存下来（本地存储可能已满）");
     }
   }
 
@@ -395,6 +472,7 @@
     state.sysKey = -1;
     state.sysSig = "";
     state.forcedPairs = null;
+    state.mapping = null;
     state.pageWarnings = [];
     if (state.guard) state.guard.reset();
     state.ui.setStopped(false);
@@ -753,6 +831,60 @@
    * 而是两边能对上几列就比几列。配对结果必须显示出来——推断就可能推错，
    * 用户得能一眼发现"它把金额配到单价上了"，然后把列改名或换个表头。
    */
+  /**
+   * 建/补字段映射。
+   *
+   * 懒建立的原因：先选台账、后扫页面，页面列要等第一屏采到才知道。
+   * 每次扫页都会调到这里，所以这里必须"幂等"：已有的映射不能被打乱。
+   */
+  function ensureMapping() {
+    if (!state.ledger || !state.sysMeta.length) return null;
+    const model = state.ledger.model;
+
+    if (state.mapping) {
+      // 横向滑动只会在右边追加新列：给新列补一条"没对上"，不动已有映射
+      const known = new Set(state.mapping.fields.map((f) => f.sysCi));
+      for (const c of state.sysMeta) {
+        if (!c.name || known.has(c.ci)) continue;
+        state.mapping.fields.push({
+          sysCi: c.ci,
+          sysName: c.name,
+          sysType: c.type || "",
+          ledCi: null,
+          ledName: "",
+          ledType: "",
+          role: null,
+          how: "",
+          isKey: false,
+          enabled: false,
+        });
+      }
+      return state.mapping;
+    }
+
+    // 1) 上次保存过同一份表（台账列名 + 页面列名都一样）→ 直接套用
+    const saved = state.savedMaps && state.savedMaps[mappingKey(model)];
+    const applied = saved ? GD.mapping.apply(saved, state.sysMeta, model) : null;
+    if (applied) {
+      state.mapping = applied;
+      toast("已套用上次保存的字段映射");
+      return state.mapping;
+    }
+
+    // 2) 没存过 → 自动推断
+    const guess = model.keyGuess || {};
+    state.mapping = GD.mapping.infer(state.sysMeta, model, {
+      sysKeyCi: state.sysKey,
+      ledKeyCi: (guess.fields || [])[0],
+    });
+    return state.mapping;
+  }
+
+  /** 保存/套用映射用的指纹：台账列名 + 页面列名，两边都对上才算"同一张表" */
+  function mappingKey(model) {
+    return `v1::${GD.mapping.ledgerSig(model)}::${GD.mapping.sysSig(state.sysMeta)}`;
+  }
+
   function buildPairs(pageInfo, opts) {
     if (!GD.columns || !state.ledger) return null;
 
@@ -769,90 +901,83 @@
     const names = state.sysMeta.map((c) => c.name);
     const sig = names.join("\u0001");
 
-    // 横向滚动只会在右边追加新列，旧列号不变，手动配对仍然有效。
-    // 只有列被删除/重排时才作废旧的手动配对，避免安静地比错列。
+    // 横向滚动只会在右边追加新列，旧列号不变，映射仍然有效。
+    // 只有列被删除/重排时才重建，避免安静地比错列。
     const prev = state.sysSig ? state.sysSig.split("\u0001") : [];
     const appendOnly = names.length >= prev.length && prev.every((n, i) => n === names[i]);
-    if (state.sysSig && state.sysSig !== sig && state.forcedPairs && !appendOnly) {
-      state.forcedPairs = null;
-      toast("页面上的表变了，手动配的列已还原成自动");
+    if (state.sysSig && state.sysSig !== sig && !appendOnly) {
+      state.mapping = null;
+      toast("页面上的表换了，字段映射已按新表重建");
     }
     state.sysSig = sig;
 
     refreshPairs(Boolean(opts && opts.recompute));
-    return state.pairsInfo;
+    return state.mapping;
   }
 
   /**
-   * 重算配对。用户改一列、恢复自动、换台账都走这里，保证「面板显示什么」
-   * 和「实际比什么」永远同一份数据 —— 两处各算一次迟早会不一致。
+   * 重画"比哪几列"。用户勾选、改映射、换表、恢复自动都走这里，
+   * 保证「面板显示什么」和「实际比什么」永远同一份数据。
    */
   function refreshPairs(recompute) {
-    if (!GD.columns || !state.ledger || !state.sysMeta.length) return;
-    const info = GD.columns.pairColumns(state.sysMeta, state.ledger.columnMeta || [], {
-      sysKeyCi: state.sysKey,
-      ledKeyCi: state.ledger.keyColumn,
-      forced: state.forcedPairs || undefined,
-    });
-    state.pairsInfo = info;
+    const m = ensureMapping();
+    if (!m) return;
+    const model = state.ledger.model;
+    const v = GD.mapping.validate(m, model);
 
-    // 下拉里不列"对齐键"那一列：它已经被拿去配对记录行了，选它也不会生效，
-    // 列出来只会让用户以为自己改了（实际什么都没发生）。
-    const keyCis = (k) => (k == null || k === -1 ? [] : Array.isArray(k) ? k : [k]);
-    const sysKeys = keyCis(state.sysKey);
-    const ledKeys = keyCis(state.ledger.keyColumn);
-    const pick = (list, keys) =>
-      (list || [])
-        .filter((c) => c.name && keys.indexOf(c.ci) < 0)
-        .map((c) => ({ ci: c.ci, name: c.name }));
-
-    updateCompareLine(info);
+    updateCompareLine(m, v);
     state.ui.setPairEditor({
-      sysCols: pick(state.sysMeta, sysKeys),
-      ledCols: pick(state.ledger.columnMeta, ledKeys),
-      pairs: info.pairs,
+      sysCols: state.sysMeta.filter((c) => c.name).map((c) => ({ ci: c.ci, name: c.name })),
+      ledCols: model.columns
+        .filter((c) => c.name)
+        .map((c) => ({ ci: c.ci, name: c.name, kind: c.kind, hidden: c.hidden })),
+      pairs: m.fields.map((f) => ({
+        sysCi: f.sysCi,
+        ledCi: f.ledCi,
+        how: f.how,
+        enabled: f.enabled,
+        isKey: f.isKey,
+      })),
+      sheets: state.allSheets,
+      sheet: state.ledger.sheet,
+      errors: v.errors,
     });
     if (recompute) recomputeWithPairs();
   }
 
-  /** 用已有数据重算一次，不重新扫页 —— 改列不该让用户再翻一遍 */
+  /** 用已有数据重算一次，不重新扫页 —— 改映射不该让用户再翻一遍 */
   function recomputeWithPairs() {
     if (!state.result || !state.ledger) return;
-    const info = state.pairsInfo;
-    const result = GD.reconcile.reconcile(GD.preview.toOrders(ensurePv()), state.ledger.orders, {
-      ledgerPath: state.ledger.name,
-      ledgerSheet: state.ledger.sheet,
-      deferMissingInSystem: !state.finalized,
-      columnPairs: info ? info.pairs : undefined,
-      columnInfo: info ? { sysOnly: info.sysOnly, ledOnly: info.ledOnly } : undefined,
-      systemHeaders: state.sysHeaders,
-      ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
-    });
-    for (const w of state.pageWarnings || []) {
-      if (!result.warnings.includes(w)) result.warnings.push(w);
-    }
-    state.result = result;
-    state.ui.renderResult(result, { finalized: state.finalized });
+    runEngine({ quiet: true });
   }
 
-  function updateCompareLine(info) {
+  function updateCompareLine(m, v) {
     if (!state.ui) return;
-    if (!info) {
+    if (!m) {
       state.ui.setCompare("这一页没读出列信息", "empty");
       return;
     }
-    const n = info.pairs.length;
-    const manual = info.pairs.some((p) => p.how === "手动指定");
-    if (!n) {
-      state.ui.setCompare("两边没有能对上的列", "empty",
-        "只能判断哪条有、哪条没有，没法比内容。点「调整」可以自己指定");
+    if (v && v.errors.length) {
+      state.ui.setCompare(v.errors[0], "warn", v.errors.join("\n"));
       return;
     }
-    const brief = GD.columns.describePairs(info.pairs, 4);
-    const title = info.pairs
-      .map((p) => `${p.sysName} ↔ ${p.ledName}　（${p.how}）`)
+    const cmp = GD.mapping.compareFields(m);
+    const keys = GD.mapping.keyFields(m);
+    if (!cmp.length) {
+      state.ui.setCompare("没有勾选要核对的列", "empty",
+        "只能判断哪条有、哪条没有，没法比内容。点「调整」勾选要核对的列");
+      return;
+    }
+    const brief = cmp.slice(0, 4).map((f) => `${f.sysName}↔${f.ledName}`).join("、");
+    const more = cmp.length > 4 ? ` 等 ${cmp.length} 列` : "";
+    const title = m.fields
+      .map((f) => {
+        const tail = f.isKey ? "（匹配键）" : f.enabled ? "" : "（不核对）";
+        return `${f.sysName} → ${f.ledName || "（未映射）"}${tail}`;
+      })
       .join("\n");
-    state.ui.setCompare(`比 ${n} 列${manual ? "（手动）" : ""}：${brief}`, "", title);
+    const keyText = keys.length ? keys.map((f) => f.ledName).join(" + ") : "未指定";
+    state.ui.setCompare(`按「${keyText}」匹配；核对 ${cmp.length} 列：${brief}${more}`, "", title);
   }
 
   // ------------------------------------------------------------ 核对
@@ -880,42 +1005,43 @@
   }
 
   /**
-   * 用预览里确认过的记录去核对。
+   * 真正跑核对（S5 引擎）。
    *
-   * 数据源从 state.session 换成预览记录：用户删掉的行不该再参与比对，
-   * 手工补的行必须参与，改过的值必须是改后的值。session 仍保留，
-   * 只用来显示"翻了几次"，不再作为核对依据。
+   * 数据源是预览里确认过的记录：用户删掉的行不参与，手工补的行必须参与，
+   * 改过的值用改后的值。字段映射决定"比哪几列"，匹配引擎决定"谁和谁是同一条"。
    */
-  function runReconcile(opts) {
+  function runEngine(opts) {
     const o = opts || {};
-    if (state.busy) return;
-    if (!state.ledger) {
-      toast("请先选择你的台账 Excel");
-      return;
-    }
+    if (!state.ledger) return null;
     const pv = ensurePv();
-    const orders = GD.preview.toOrders(pv);
-    if (!orders.length) {
+    const active = (pv.records || []).filter((r) => !r.deleted);
+    if (!active.length) {
       toast("预览里没有可核对的记录");
-      return;
+      return null;
     }
 
-    state.busy = true;
-    state.ui.setBusy(true);
+    const m = ensureMapping();
+    if (!m) {
+      toast("先在预览里确认采集结果，读到页面上的列之后才能核对");
+      return null;
+    }
+    const v = GD.mapping.validate(m, state.ledger.model);
+    if (v.errors.length) {
+      state.ui.openPairEditor();
+      toast(v.errors[0]);
+      return null;
+    }
 
     try {
-      state.watch = true; // 用过一次之后开始盯页面变化
-      // 列配对用累积布局重算一次，保证"面板显示比哪几列"和"实际比哪几列"是同一份
-      refreshPairs();
-      const pairsInfo = state.pairsInfo;
-      const result = GD.reconcile.reconcile(orders, state.ledger.orders, {
-        ledgerPath: state.ledger.name,
-        ledgerSheet: state.ledger.sheet,
-        deferMissingInSystem: !state.finalized,
-        columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
-        columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
-        systemHeaders: state.sysHeaders,
-        ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
+      const result = GD.engine.run({
+        records: active,
+        sysCols: state.sysMeta,
+        ledModel: state.ledger.model,
+        mapping: m,
+        opts: {
+          ledgerPath: state.ledger.name,
+          deferMissing: !state.finalized,
+        },
       });
 
       // 采集阶段的问题（漏采、有结构没参与比对）要跟着结论一起交出去，
@@ -927,12 +1053,37 @@
 
       state.result = result;
       state.ui.renderResult(result, { finalized: state.finalized });
-      if (o.toast !== false) {
-        toast(`核对完成，发现 ${result.diffs.length} 处差异`);
+      if (!o.quiet && o.toast !== false) {
+        const n = result.diffs.length;
+        toast(n ? `核对完成，${n} 条差异（${result.stats.needReview} 条需复核）` : "核对完成，没有发现差异");
       }
+      return result;
     } catch (err) {
       console.error("[表格核对助手] 核对失败：", err);
       toast((err && err.message) || "核对失败");
+      return null;
+    }
+  }
+
+  function runReconcile(opts) {
+    const o = opts || {};
+    if (state.busy) return;
+    if (!state.ledger) {
+      toast("请先选择你的台账 Excel");
+      return;
+    }
+    if (!GD.preview.stats(ensurePv()).active) {
+      toast("预览里没有可核对的记录");
+      return;
+    }
+
+    state.busy = true;
+    state.ui.setBusy(true);
+    try {
+      state.watch = true; // 用过一次之后开始盯页面变化
+      // 每次核对前重画一次映射，保证"面板显示比哪几列"和"实际比哪几列"是同一份
+      refreshPairs();
+      runEngine(o);
     } finally {
       state.busy = false;
       state.ui.setBusy(false);
@@ -966,6 +1117,7 @@
     state.sysKey = -1;
     state.sysSig = "";
     state.forcedPairs = null;
+    state.mapping = null;
     state.layoutMeta = [];
     state.tableEl = null;
     state.tableHeaders = [];
@@ -1170,15 +1322,38 @@
         onClose: () => {},
         onMoved: (pos) => savePos(POS_KEY, pos),
         onBallMoved: (pos) => savePos(BALL_KEY, pos),
+        // 用户改了映射：勾选/取消、换列、设置匹配键
         onPairsChange: (pairs) => {
-          state.forcedPairs = pairs && pairs.length ? pairs : null;
+          const m = state.mapping;
+          if (!m) return;
+          const seen = new Set();
+          for (const p of pairs || []) {
+            const f = GD.mapping.findField(m, p.sysCi);
+            if (!f) continue;
+            seen.add(p.sysCi);
+            if (f.ledCi !== p.ledCi) GD.mapping.setPair(m, p.sysCi, p.ledCi, state.ledger.model);
+            GD.mapping.setKey(m, p.sysCi, p.isKey);
+            const cur = GD.mapping.findField(m, p.sysCi);
+            if (cur && !p.isKey) cur.enabled = Boolean(p.enabled);
+          }
+          // 没出现在列表里 = 两边没选全或被清空 → 解绑，别留着旧映射偷偷比
+          for (const f of m.fields) {
+            if (seen.has(f.sysCi)) continue;
+            f.ledCi = null;
+            f.ledName = "";
+            f.ledType = "";
+            f.enabled = false;
+            f.isKey = false;
+          }
           refreshPairs(true);
         },
         onPairsReset: () => {
-          state.forcedPairs = null;
+          state.mapping = null;
           refreshPairs(true);
-          toast("已恢复自动配对");
+          toast("已恢复自动映射");
         },
+        onSheetChange: switchSheet,
+        onMappingSave: persistMapping,
       });
       // 预览浮层。所有编辑/删除/补录先落到 core/preview 的规则上，界面只负责重画——
       // "改了会不会被重扫覆盖"这种判断不能写在界面里。
@@ -1226,7 +1401,7 @@
       }
 
       restorePositions();
-      restoreLedger().then(() => {
+      loadSavedMaps().then(() => restoreLedger()).then(() => {
         // 先探一眼页面，让用户知道工具确实读到了东西
         const page = GD.scan.readPage();
         if (page.ok) {

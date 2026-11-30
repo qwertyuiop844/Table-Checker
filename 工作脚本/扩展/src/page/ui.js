@@ -259,6 +259,24 @@
     .pairbox .pf { display: flex; gap: 8px; margin-top: 2px; }
     .pairbox .note { font-size: 11.5px; color: var(--faint); line-height: 1.5; margin-top: 4px; }
     .pairbox .none { font-size: 12px; color: var(--faint); padding: 2px 0 4px; }
+    .pairbox .pr .ck { flex: none; width: 13px; height: 13px; margin: 0; accent-color: var(--brand); }
+    .pairbox .pr .keybtn {
+      flex: none; height: 24px; padding: 0 5px; font-size: 11px; line-height: 1;
+      border: 1px solid #d5d8dd; border-radius: 5px; background: #fff; color: var(--muted); cursor: pointer;
+    }
+    .pairbox .pr .keybtn.on { border-color: var(--brand); color: var(--brand); background: #eef5ff; }
+    .pairbox .pr.off select { color: #a8adb5; }
+    .pairbox .ph .sheet {
+      max-width: 118px; height: 24px; padding: 0 3px; font-size: 11.5px;
+      border: 1px solid #c9cdd4; border-radius: 5px; background: #fff; color: #1f2329;
+    }
+    .card .meta { font-size: 11px; color: var(--faint); margin-top: 3px; line-height: 1.6; }
+    .card .meta b { font-weight: 500; color: var(--muted); }
+    .card .need {
+      font-size: 10.5px; padding: 1px 5px; border-radius: 8px;
+      background: #fff4e6; color: #b35c00; margin-left: auto;
+    }
+    .v.warn { color: var(--danger); }
   `;
 
   const EMPTY_GUIDE = `
@@ -276,12 +294,14 @@
     missing_in_system: "del",
     field_mismatch: "mark",
     ambiguous: "doubt",
+    duplicate: "doubt",
   };
   const KIND_LABEL = {
-    missing_in_ledger: "漏录",
-    missing_in_system: "忘删",
-    field_mismatch: "忘标注",
-    ambiguous: "存疑",
+    missing_in_ledger: "Excel 漏录",
+    missing_in_system: "Excel 多录",
+    field_mismatch: "字段错误",
+    ambiguous: "无法匹配",
+    duplicate: "重复记录",
   };
 
   /** 低于这个置信度放进「疑似」区，不混进主列表 */
@@ -319,7 +339,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.8.0"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.9.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -354,9 +374,15 @@
     // 手动调列：列出「页面列 ↔ 台账列」，两边都能改，改完立刻重算
     const pairBox = el("div", "pairbox");
     const pairHead = el("div", "ph");
-    const pairTitle = el("div", "t", "自己指定比哪些列");
+    const sheetSel = document.createElement("select");
+    sheetSel.className = "sheet";
+    sheetSel.title = "换一张工作表（同一个文件里）";
+    sheetSel.style.display = "none";
+    const pairTitle = el("div", "t", "字段映射");
+    const btnSaveMap = el("button", "mini-btn", "保存");
+    btnSaveMap.title = "把这份映射存下来，下次打开同一份台账自动套用";
     const btnPairAuto = el("button", "mini-btn", "恢复自动");
-    pairHead.append(pairTitle, btnPairAuto);
+    pairHead.append(sheetSel, pairTitle, btnSaveMap, btnPairAuto);
     const pairList = el("div", "plist");
     const pairFoot = el("div", "pf");
     const btnAdd = el("button", "mini-btn", "+ 加一列");
@@ -591,21 +617,31 @@
       return Array.from(pairList.children).filter((n) => n.classList && n.classList.contains("pr"));
     }
 
-    /** 把界面上选的列读出来；有没选完的行就返回 null（这时候不该触发重算） */
+    /**
+     * 把界面上选的列读出来。
+     * 没选完的行直接跳过，不返回 null —— 页面列里本来就有对不上台账的
+     * （比如「操作」那列），一有这种行就返回 null 的话，用户改哪一行都不会生效。
+     */
     function readPairRows() {
       const out = [];
       for (const row of pairRows()) {
         const sels = row.querySelectorAll("select");
         const sv = sels[0] ? sels[0].value : "";
         const lv = sels[1] ? sels[1].value : "";
-        if (sv === "" || lv === "") return null;
+        if (sv === "" || lv === "") continue;
         const sysCi = Number(sv);
         const ledCi = Number(lv);
         // 没动过的行沿用原来的配对理由（"表头相同""同义列名"…），
         // 只有真的换过列的才写"手动指定"——否则改一列会让整张表看起来全是手动的
         const o = row._orig;
         const how = o && o.sysCi === sysCi && o.ledCi === ledCi ? o.how : "手动指定";
-        out.push({ sysCi, ledCi, how });
+        out.push({
+          sysCi,
+          ledCi,
+          how,
+          enabled: row._isKey ? false : Boolean(row._ck && row._ck.checked),
+          isKey: Boolean(row._isKey),
+        });
       }
       return out;
     }
@@ -619,6 +655,17 @@
       const row = el("div", "pr");
       // 记住这一行原本是什么配对，用来判断用户到底改没改
       row._orig = pair ? { sysCi: pair.sysCi, ledCi: pair.ledCi, how: pair.how } : null;
+      row._isKey = Boolean(pair && pair.isKey);
+
+      const ck = document.createElement("input");
+      ck.type = "checkbox";
+      ck.className = "ck";
+      ck.checked = Boolean(pair && (pair.enabled || pair.isKey));
+      ck.disabled = row._isKey;
+      ck.title = row._isKey ? "匹配键只用来配对记录，不参与内容比对" : "勾选后核对这一列";
+      ck.addEventListener("change", emitPairs);
+      row._ck = ck;
+
       const sSel = document.createElement("select");
       const lSel = document.createElement("select");
       fillOptions(sSel, pairData.sysCols, pair && pair.sysCi, "页面列…");
@@ -628,14 +675,33 @@
       sSel.addEventListener("change", emitPairs);
       lSel.addEventListener("change", emitPairs);
 
-      const rm = el("button", "rm", "×");
-      rm.title = "这一列不比了";
-      rm.addEventListener("click", () => {
-        row.remove();
+      const keyBtn = el("button", "keybtn", row._isKey ? "键" : "键?");
+      keyBtn.classList.toggle("on", row._isKey);
+      keyBtn.title = "用这一列匹配记录（编号）。可以同时选多列做联合匹配";
+      keyBtn.addEventListener("click", () => {
+        row._isKey = !row._isKey;
+        ck.disabled = row._isKey;
+        if (row._isKey) ck.checked = false;
+        keyBtn.textContent = row._isKey ? "键" : "键?";
+        keyBtn.classList.toggle("on", row._isKey);
         emitPairs();
       });
 
-      row.append(sSel, lSel, rm);
+      const rm = el("button", "rm", "×");
+      rm.title = "这一列不比了（下拉里选回「页面列…」也不比）";
+      rm.addEventListener("click", () => {
+        // 不删行：删了就没法再改回来。把两边清空即可
+        sSel.value = "";
+        lSel.value = "";
+        ck.checked = false;
+        row._isKey = false;
+        keyBtn.textContent = "键?";
+        keyBtn.classList.remove("on");
+        emitPairs();
+      });
+
+      row.classList.toggle("off", !ck.checked && !row._isKey);
+      row.append(ck, sSel, lSel, keyBtn, rm);
       return row;
     }
 
@@ -645,15 +711,24 @@
       if (!pairData.pairs.length) {
         pairList.appendChild(el("div", "none", "现在没有配上的列，点下面「+ 加一列」自己选"));
       }
-      pairTitle.textContent = `自己指定比哪些列（${pairData.pairs.length}）`;
-      pairNote.textContent = pairData.sysCols.length
-        ? "左边是页面列，右边是台账列，改完立刻重算（不用重新识别）。用来对齐的那一列不在这里。"
-        : "先在预览里确认采集结果，读到页面上的列之后再来调。";
+      pairTitle.textContent = `字段映射（${pairData.pairs.length}）`;
+      pairNote.textContent = pairData.errors && pairData.errors.length
+        ? pairData.errors[0]
+        : pairData.sysCols.length
+          ? "勾选要核对的列；点「键?」把这一列设为匹配记录的依据。改完立刻重算，不用重新识别。"
+          : "先在预览里确认采集结果，读到页面上的列之后再来调。";
     }
 
     btnMap.addEventListener("click", () => {
       pairBox.classList.toggle("open");
       if (pairBox.classList.contains("open")) setTimeout(keepInView, 0);
+    });
+
+    sheetSel.addEventListener("change", () => {
+      if (h.onSheetChange) h.onSheetChange(sheetSel.value);
+    });
+    btnSaveMap.addEventListener("click", () => {
+      if (h.onMappingSave) h.onMappingSave();
     });
 
     btnPairAuto.addEventListener("click", () => {
@@ -768,7 +843,30 @@
         pairData.sysCols = d.sysCols || [];
         pairData.ledCols = d.ledCols || [];
         pairData.pairs = d.pairs || [];
+        pairData.errors = d.errors || [];
+
+        // 工作表下拉：只有一个可用的表就不显示，省地方
+        const sheets = d.sheets || [];
+        if (sheets.length > 1) {
+          sheetSel.innerHTML = "";
+          for (const sh of sheets) {
+            const o = document.createElement("option");
+            o.value = sh.name;
+            o.textContent = `${sh.name}（${sh.count}）`;
+            sheetSel.appendChild(o);
+          }
+          sheetSel.value = d.sheet || sheets[0].name;
+          sheetSel.style.display = "";
+        } else {
+          sheetSel.style.display = "none";
+        }
         renderPairRows();
+      },
+
+      /** 外部（核对时发现映射有问题）直接把映射区拉出来 */
+      openPairEditor() {
+        pairBox.classList.add("open");
+        setTimeout(keepInView, 0);
       },
 
       /** 关掉调列区：换了台账之后，旧的列号已经指向别的列了 */
@@ -848,19 +946,25 @@
           missing_in_ledger: diffs.filter((d) => d.kind === "missing_in_ledger").length,
           missing_in_system: diffs.filter((d) => d.kind === "missing_in_system").length,
           field_mismatch: diffs.filter((d) => d.kind === "field_mismatch").length,
+          duplicate: diffs.filter((d) => d.kind === "duplicate").length,
           ambiguous: diffs.filter((d) => d.kind === "ambiguous").length,
         };
         const chips = el("div", "chips");
+        if (s && s.same) chips.appendChild(el("span", "chip", `一致 ${s.same}`));
         const chipDefs = [
           ["missing_in_ledger", "miss", "漏录"],
-          ["missing_in_system", "del", "忘删"],
-          ["field_mismatch", "mark", "忘标注"],
-          ["ambiguous", "doubt", "存疑"],
+          ["missing_in_system", "del", "多录"],
+          ["field_mismatch", "mark", "字段错误"],
+          ["duplicate", "doubt", "重复"],
+          ["ambiguous", "doubt", "无法匹配"],
         ];
         for (const [k, cls, label] of chipDefs) {
           if (counts[k]) chips.appendChild(el("span", `chip ${cls}`, `${label} ${counts[k]}`));
         }
-        if (counts.pending) chips.appendChild(el("span", "chip", `待确认 ${counts.pending}`));
+        if (s && s.needReview) chips.appendChild(el("span", "chip doubt", `需复核 ${s.needReview}`));
+        if (s && s.pendingMissingInSystem) {
+          chips.appendChild(el("span", "chip", `待确认 ${s.pendingMissingInSystem}`));
+        }
         if (chips.children.length) results.appendChild(chips);
 
         // 警告（如"只看到一页"）
@@ -901,8 +1005,44 @@
       const cls = KIND_CLASS[d.kind] || "";
       const box = el("div", `card ${cls}`);
       const top = el("div", "top");
-      top.append(el("span", "tag", KIND_LABEL[d.kind] || d.kind), el("span", "oid", d.orderId));
+      const typeLabel =
+        (GD.diff && GD.diff.TYPE_CN && GD.diff.TYPE_CN[d.type]) || KIND_LABEL[d.kind] || d.kind;
+      top.append(el("span", "tag", typeLabel), el("span", "oid", d.orderId || ""));
+      // 需不需要人看，是用户最关心的一件事，放在最显眼的位置
+      if (d.needReview) top.append(el("span", "need", "需复核"));
       box.append(top, el("div", "msg", d.message));
+
+      // 字段错误：把两边原始值并列写出来。一句话里抠两个值太费劲，
+      // 而且页面/台账里的文字长度不可控，拼在一句里会被截断。
+      if (d.type === "field_error") {
+        const vals = el("div", "meta");
+        const a = el("div");
+        a.append(el("b", null, "网页"), document.createTextNode(" " + (d.systemValue || "（空）")));
+        const b = el("div");
+        b.append(el("b", null, "台账"), document.createTextNode(" " + (d.ledgerValue || "（空）")));
+        vals.append(a, b);
+        if (d.ruleNote) vals.append(el("div", "sug", "判定：" + d.ruleNote));
+        box.appendChild(vals);
+      }
+
+      // 证据：这条差异是从哪来的，用户要能顺着去找
+      const ev = d.evidence || {};
+      const bits = [];
+      if (ev.system) {
+        const pg = ev.system.page ? `第${ev.system.page}页` : "本页";
+        bits.push(`网页 ${pg}${ev.system.region ? "·" + ev.system.region : ""}`);
+      }
+      if (ev.ledger) {
+        bits.push(`台账 第${ev.ledger.row}行${ev.ledger.column ? "·" + ev.ledger.column : ""}`);
+      }
+      if (bits.length) box.appendChild(el("div", "meta", bits.join("　")));
+      if (ev.ledger && ev.ledger.comment) {
+        box.appendChild(el("div", "meta", "批注（不参与核对）：" + ev.ledger.comment));
+      }
+      if (ev.ledger && ev.ledger.formula) {
+        box.appendChild(el("div", "meta", "公式：=" + ev.ledger.formula));
+      }
+
       if (d.suggestion) box.appendChild(el("div", "sug", "→ " + d.suggestion));
 
       box.title = "点一下复制工单号";
@@ -923,9 +1063,11 @@
       }
       const parts = [];
       if (s.missingInLedger) parts.push(`漏录${s.missingInLedger}`);
-      if (s.missingInSystem) parts.push(`忘删${s.missingInSystem}`);
-      if (s.fieldMismatch) parts.push(`忘标注${s.fieldMismatch}`);
-      if (s.ambiguous) parts.push(`存疑${s.ambiguous}`);
+      if (s.missingInSystem) parts.push(`多录${s.missingInSystem}`);
+      if (s.fieldMismatch) parts.push(`字段错${s.fieldMismatch}`);
+      if (s.duplicate) parts.push(`重复${s.duplicate}`);
+      if (s.ambiguous) parts.push(`无法匹配${s.ambiguous}`);
+      if (s.needReview) parts.push(`需复核${s.needReview}`);
       let text = `共 ${total} 处：${parts.join("  ")}`;
       if (s.pendingMissingInSystem) text += `（另有${s.pendingMissingInSystem}条待确认）`;
       return text;

@@ -297,7 +297,233 @@
    * @param {object} result reconcile 的返回值
    * @param {object} opts {ledgerName}
    */
+  /**
+   * S5 引擎的报告：按"结论类型"分表，每条差异都带固定字段。
+   *
+   * 为什么要把网页值和台账值分两列写，而不是写成一句话：
+   * 用户拿到报告是要**改台账**的。改的时候眼睛在一列上看，写成一句话
+   * 就得从中间抠，长文本还会被单元格宽度截断。
+   */
+  function buildS5Sheets(result, opts) {
+    const o = opts || {};
+    const s = result.stats || {};
+    const sheets = [];
+    const fields = (result.mapping && result.mapping.fields) || [];
+    const keys = fields.filter((f) => f.isKey);
+    const cmp = fields.filter((f) => f.enabled && !f.isKey);
+    const typeCn = (t) => (GD.diff && GD.diff.TYPE_CN && GD.diff.TYPE_CN[t]) || t;
+
+    const sysHead = (result.systemHeaders || []).filter((c) => c && c.name);
+    const ledHead = (result.ledgerHeaders || []).filter((c) => c && c.name);
+    const cellsOf = (row, cols) => cols.map((c) => (row && row.cells && row.cells[c.ci]) || "");
+    const where = (d) => {
+      const ev = (d && d.evidence) || {};
+      const sys = ev.system ? `网页第${ev.system.page || 1}页${ev.system.region ? "·" + ev.system.region : ""}` : "";
+      const led = ev.ledger ? `台账第${ev.ledger.row}行${ev.ledger.column ? "·" + ev.ledger.column : ""}` : "";
+      return { sys, led };
+    };
+
+    // ---------------- 汇总 ----------------
+    const sum = [];
+    sum.push(["表格核对报告"]);
+    sum.push([]);
+    sum.push(["生成时间", result.generatedAt || ""]);
+    sum.push(["台账文件", o.ledgerName || result.ledgerPath || ""]);
+    sum.push(["工作表", result.ledgerSheet || ""]);
+    sum.push([]);
+    sum.push(["比对范围", ""]);
+    sum.push(["　网页记录", `${s.systemCount} 条`]);
+    sum.push(["　台账记录", `${s.ledgerCount} 条`]);
+    sum.push(["　成功匹配", `${s.matchedCount} 条`]);
+    sum.push(["　完全一致", `${s.same} 条`]);
+    if (s.fuzzy) sum.push(["　措辞差异（按一致处理）", `${s.fuzzy} 处`]);
+    sum.push([]);
+    sum.push(["差异汇总", ""]);
+    sum.push(["　字段内容错误", `${s.fieldError} 条`]);
+    sum.push(["　Excel 漏录（该补）", `${s.missingInLedger} 条`]);
+    sum.push(["　Excel 多录（该删）", `${s.extraInLedger} 条`]);
+    sum.push(["　重复记录", `${s.duplicate} 条`]);
+    sum.push(["　无法匹配（需人工判断）", `${s.unmatched} 条`]);
+    sum.push(["　需要人工复核", `${s.needReview} 条`]);
+    sum.push([]);
+    sum.push(["匹配依据", keys.length ? keys.map((f) => `${f.sysName} ↔ ${f.ledName}`).join(" + ") : "（未指定）"]);
+    sum.push(["核对字段", cmp.length ? cmp.map((f) => `${f.sysName} ↔ ${f.ledName}`).join("；") : "（无）"]);
+    if (result.warnings && result.warnings.length) {
+      sum.push([]);
+      sum.push(["提示", ""]);
+      for (const w of result.warnings) sum.push(["　", w]);
+    }
+    sheets.push({ name: "汇总", rows: sum, widths: [30, 72] });
+
+    // ---------------- 字段错误 ----------------
+    const fieldDiffs = result.diffs.filter((d) => d.type === "field_error");
+    if (fieldDiffs.length) {
+      const rows = [["编号", "差异字段", "网页值", "台账值", "判定规则", "需复核", "网页来源", "台账位置", "处理建议"]];
+      for (const d of fieldDiffs) {
+        const w = where(d);
+        rows.push([
+          d.orderId || "",
+          (d.field && (d.field.ledName || d.field.name)) || "",
+          d.systemValue || "",
+          d.ledgerValue || "",
+          d.ruleNote || d.how || "",
+          d.needReview ? "是" : "",
+          w.sys,
+          w.led,
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "字段错误", rows, widths: [18, 14, 26, 26, 22, 8, 18, 22, 46] });
+    }
+
+    // ---------------- 漏录 ----------------
+    const miss = result.diffs.filter((d) => d.type === "missing_in_ledger");
+    if (miss.length) {
+      let rows;
+      let widths;
+      if (sysHead.length) {
+        rows = [["编号"].concat(sysHead.map((c) => c.name), ["网页来源", "处理建议"])];
+        for (const d of miss) {
+          const so = d.systemOrder || {};
+          const w = where(d);
+          rows.push([d.orderId || ""].concat(cellsOf(so, sysHead), [w.sys, d.suggestion || ""]));
+        }
+        widths = [18].concat(sysHead.map(() => 16), [18, 46]);
+      } else {
+        rows = [["编号", "处理建议"]];
+        for (const d of miss) rows.push([d.orderId || "", d.suggestion || ""]);
+        widths = [18, 60];
+      }
+      sheets.push({ name: "漏录-该补录", rows, widths });
+    }
+
+    // ---------------- 多录 ----------------
+    const extra = result.diffs.filter((d) => d.type === "extra_in_ledger");
+    if (extra.length) {
+      let rows;
+      let widths;
+      if (ledHead.length) {
+        rows = [["台账行号"].concat(ledHead.map((c) => c.name), ["备注", "处理建议"])];
+        for (const d of extra) {
+          const lo = d.ledgerOrder || {};
+          // 隐藏行单独标出来：用户可能是筛掉了，不一定是忘删
+          rows.push([lo.rowIndex || ""].concat(cellsOf(lo, ledHead), [lo.hidden ? "Excel 里是隐藏行" : "", d.suggestion || ""]));
+        }
+        widths = [10].concat(ledHead.map(() => 16), [16, 46]);
+      } else {
+        rows = [["台账行号", "编号", "处理建议"]];
+        for (const d of extra) {
+          const lo = d.ledgerOrder || {};
+          rows.push([lo.rowIndex || "", d.orderId || "", d.suggestion || ""]);
+        }
+        widths = [10, 18, 60];
+      }
+      sheets.push({ name: "多录-该删除", rows, widths });
+    }
+
+    // ---------------- 重复 ----------------
+    const dup = result.diffs.filter((d) => d.type === "duplicate");
+    if (dup.length) {
+      const rows = [["编号", "台账出现次数", "网页出现次数", "内容是否相同", "需复核", "台账位置", "处理建议"]];
+      for (const d of dup) {
+        const g = d.duplicateGroup || {};
+        const w = where(d);
+        rows.push([
+          d.orderId || "",
+          g.ledCount || "",
+          g.sysCount || "",
+          g.identical ? "完全相同" : "不完全相同",
+          d.needReview ? "是" : "",
+          w.led,
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "重复记录", rows, widths: [18, 14, 14, 16, 8, 22, 52] });
+    }
+
+    // ---------------- 无法匹配 ----------------
+    const unm = result.diffs.filter((d) => d.type === "unmatched");
+    if (unm.length) {
+      const rows = [["网页编号", "疑似台账行", "相同项", "说明", "处理建议"]];
+      for (const d of unm) {
+        const lo = d.ledgerOrder || {};
+        const sp = d.suspect || {};
+        rows.push([
+          d.orderId || "",
+          lo.rowIndex || "",
+          sp.total ? `${sp.same}/${sp.total}` : "",
+          d.message || "",
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "无法匹配", rows, widths: [18, 12, 10, 62, 52] });
+    }
+
+    // ---------------- 需人工复核 ----------------
+    const review = result.diffs.filter((d) => d.needReview);
+    if (review.length) {
+      const rows = [["编号", "差异类型", "差异字段", "网页值", "台账值", "位置", "处理建议"]];
+      for (const d of review) {
+        const w = where(d);
+        rows.push([
+          d.orderId || "",
+          typeCn(d.type),
+          (d.field && (d.field.ledName || d.field.name)) || "",
+          d.systemValue || "",
+          d.ledgerValue || "",
+          [w.sys, w.led].filter(Boolean).join(" / "),
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "需人工复核", rows, widths: [18, 14, 14, 24, 24, 30, 48] });
+    }
+
+    // ---------------- 字段映射 ----------------
+    if (fields.length) {
+      const HOW = {
+        同义列名: "列名同义",
+        表头相同: "表头一字不差",
+        表头相近: "表头相近",
+        按内容推断: "列名不同、内容重叠",
+        手动指定: "手动指定",
+        沿用上次: "沿用上次保存的映射",
+        匹配键: "匹配键",
+      };
+      const rows = [["网页列", "台账列", "是否核对", "是否匹配键", "怎么配上的"]];
+      for (const f of fields) {
+        rows.push([
+          f.sysName || "",
+          f.ledName || "（未映射）",
+          f.enabled ? "是" : "否",
+          f.isKey ? "是" : "",
+          HOW[f.how] || f.how || "",
+        ]);
+      }
+      sheets.push({ name: "字段映射", rows, widths: [22, 22, 10, 12, 26] });
+    }
+
+    // ---------------- 核对明细 ----------------
+    if ((result.matched || []).length) {
+      const rows = [["网页编号", "台账行号", "结论", "差异字段数"]];
+      const byRecord = new Map();
+      for (const d of fieldDiffs) {
+        const k = d.orderId;
+        byRecord.set(k, (byRecord.get(k) || 0) + 1);
+      }
+      for (const p of result.matched) {
+        const oid = (p.sys && p.sys.orderId) || "";
+        const n = byRecord.get(oid) || 0;
+        rows.push([oid, (p.led && p.led.rowIndex) || "", n ? "有差异" : "一致", n]);
+      }
+      sheets.push({ name: "核对明细", rows, widths: [20, 12, 12, 12] });
+    }
+
+    return sheets;
+  }
+
   function buildSheets(result, opts) {
+    // S5 引擎的结果自带 type/evidence，用新分表；老结构走下面那套（保留兼容）
+    if (result && result.engine === "s5") return buildS5Sheets(result, opts);
     const s = result.stats;
     const o = opts || {};
     const sheets = [];
