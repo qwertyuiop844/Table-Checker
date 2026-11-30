@@ -105,6 +105,12 @@ async function main() {
   });
 
   const p1 = await snapshot();
+  const aiTitle = await evalJS(text(".ai-box .ai-copy .t"));
+  if (!aiTitle.includes("AI 诊断")) throw new Error("AI 诊断卡没有出现");
+  log(`AI 诊断：${aiTitle}`);
+  await evalJS(`(${ui(".ai-foot button")}).click()`);
+  await waitFor(`${text(".toast")}.includes("已记录")`, 4000, "AI 反馈记录");
+  log("AI 反馈已写入本地存储");
   log(`第 1 页：${p1.page}`);
   log(`  计数：${p1.chips || "（无）"}`);
   log(`  结论：${p1.sum}（卡片 ${p1.cards} 张）`);

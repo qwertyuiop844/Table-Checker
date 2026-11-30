@@ -333,6 +333,11 @@
     if (result.columnPairs && result.columnPairs.length) {
       sum.push(["　参与比对的列", `${result.columnPairs.length} 列`]);
     }
+    if (result.aiDiagnosis) {
+      sum.push([]);
+      sum.push(["AI 质量诊断", `${result.aiDiagnosis.score}/100 · ${result.aiDiagnosis.levelLabel || result.aiDiagnosis.level}`]);
+      sum.push(["　", result.aiDiagnosis.headline || ""]);
+    }
     if (result.warnings && result.warnings.length) {
       sum.push([]);
       sum.push(["提示", ""]);
@@ -340,6 +345,44 @@
     }
     sheets.push({ name: "汇总", rows: sum, widths: [30, 60] });
 
+    // AI 质量诊断：先让用户知道“这批差异本身可不可信”
+    const ai = result.aiDiagnosis;
+    if (ai) {
+      const LEVEL = { high: "可信度较高", medium: "需要抽查", low: "高误报风险" };
+      const rows = [];
+      rows.push(["AI 核对质量诊断"]);
+      rows.push([]);
+      rows.push(["模型", ai.model || "本地可解释风险模型"]);
+      rows.push(["可信度", `${ai.score == null ? "?" : ai.score} / 100`]);
+      rows.push(["结论", LEVEL[ai.level] || ai.level || ""]);
+      rows.push(["一句话判断", ai.headline || ""]);
+      rows.push(["说明", ai.explanation || ""]);
+      rows.push([]);
+      rows.push(["关键指标", ""]);
+      const m = ai.metrics || {};
+      const metricRows = [
+        ["系统侧记录数", m.systemCount],
+        ["台账记录数", m.ledgerCount],
+        ["成功配对", m.matchedCount],
+        ["差异总数", m.diffCount],
+        ["条数差比例", `${m.countGapPct || 0}%`],
+        ["字段差异比例", `${m.mismatchRatePct || 0}%`],
+        ["推断配对的列", `${m.inferredPairs || 0} / ${m.totalPairs || 0}`],
+        ["系统独有列", m.sysOnly],
+        ["台账独有列", m.ledOnly],
+        ["重复编号多出记录", m.duplicateExtra],
+        ["可疑数值列名", m.suspiciousColumns],
+        ["待确认记录", m.pending],
+      ];
+      for (const [k, v] of metricRows) rows.push(["　" + k, v == null ? "" : v]);
+      rows.push([]);
+      rows.push(["风险原因", ""]);
+      for (const r of ai.reasons || []) rows.push(["　" + (r.title || ""), r.detail || ""]);
+      rows.push([]);
+      rows.push(["建议动作", ""]);
+      for (const a of ai.actions || []) rows.push(["　", a]);
+      sheets.push({ name: "AI诊断", rows, widths: [32, 72] });
+    }
     const miss = result.diffs.filter((d) => d.kind === "missing_in_ledger");
     if (miss.length) {
       let rows;

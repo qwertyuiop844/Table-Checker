@@ -75,8 +75,8 @@
       width: 424px;
       /* 底下留出一截空白：右下角通常是系统的「下一页 / 保存」按钮，
          面板一旦贴到屏底就会把它们压住，用户点不到也就翻不了页。
-         120px 是实测下来能稳稳让开的位置。 */
-      max-height: calc(100vh - 120px);
+         同时最多只占视口 70%，内容多了在面板内部滚动。 */
+      max-height: min(720px, 70vh);
       background: #fff; border: 1px solid var(--line); border-radius: 12px;
       box-shadow: 0 10px 40px rgba(0,0,0,.16);
       display: none; flex-direction: column; overflow: hidden;
@@ -147,6 +147,33 @@
     }
     .primary:hover { background: #17539e; }
     .primary:disabled { background: #b9c6d6; cursor: not-allowed; }
+
+    /* AI 质量诊断卡 */
+    .ai-box {
+      border: 1px solid #d8e2ef; border-radius: 10px; padding: 10px 11px;
+      margin-bottom: 10px; background: linear-gradient(135deg, #f7faff 0%, #eef5ff 100%);
+    }
+    .ai-box.high { border-color: #cbe4d5; background: linear-gradient(135deg, #f7fcf8 0%, #eef8f1 100%); }
+    .ai-box.medium { border-color: #ead9b7; background: linear-gradient(135deg, #fffdf7 0%, #fff7e8 100%); }
+    .ai-box.low { border-color: #edc7c7; background: linear-gradient(135deg, #fff9f9 0%, #fdeeee 100%); }
+    .ai-top { display: flex; align-items: center; gap: 9px; }
+    .ai-score { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+      background: #1a5fb4; color: #fff; font-size: 17px; font-weight: 700; box-shadow: 0 3px 10px rgba(26,95,180,.2); }
+    .ai-box.high .ai-score { background: #1f8a4c; }
+    .ai-box.medium .ai-score { background: #b7791f; }
+    .ai-box.low .ai-score { background: #b3352f; }
+    .ai-copy { min-width: 0; flex: 1; }
+    .ai-copy .t { font-size: 12.5px; font-weight: 600; color: #1f2329; }
+    .ai-copy .s { font-size: 11.5px; color: #646a73; margin-top: 2px; line-height: 1.45; }
+    .ai-reasons { margin-top: 8px; display: grid; gap: 4px; }
+    .ai-reason { font-size: 11.5px; line-height: 1.45; color: #4a5260; padding-left: 10px; position: relative; }
+    .ai-reason::before { content: "•"; position: absolute; left: 0; color: #8a9099; }
+    .ai-reason b { color: #1f2329; }
+    .ai-actions { margin-top: 7px; border-top: 1px dashed rgba(100,106,115,.25); padding-top: 7px; display: grid; gap: 3px; }
+    .ai-actions .a { font-size: 11.5px; color: #14508c; line-height: 1.45; }
+    .ai-foot { margin-top: 7px; display: flex; align-items: center; gap: 6px; }
+    .ai-foot .note { flex: 1; font-size: 10.5px; color: #8a9099; }
+    .ai-foot button { height: 24px; padding: 0 8px; font-size: 11px; }
 
     /* 结果 */
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -315,7 +342,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.3.3"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.4.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -329,7 +356,9 @@
     const rowPage = el("div", "row");
     const lblPage = el("div", "v empty", "尚未识别");
     const btnRescan = el("button", "mini-btn", "重新识别");
-    rowPage.append(el("div", "k", "本页"), lblPage, btnRescan);
+    const btnReset = el("button", "mini-btn", "清空");
+    btnReset.title = "清空本轮已识别记录，换筛选或换表时用";
+    rowPage.append(el("div", "k", "本页"), lblPage, btnReset, btnRescan);
 
     // 比对列行：告诉用户"这次到底比了哪几列"，配错了能看出
     const rowCmp = el("div", "row");
@@ -548,6 +577,7 @@
     });
     btnPick.addEventListener("click", () => h.onPickLedger && h.onPickLedger());
     btnRescan.addEventListener("click", () => h.onRescan && h.onRescan());
+    btnReset.addEventListener("click", () => h.onReset && h.onReset());
     btnRun.addEventListener("click", () => h.onRun && h.onRun());
     btnFinalize.addEventListener("click", () => h.onFinalize && h.onFinalize());
     btnExport.addEventListener("click", () => h.onExport && h.onExport());
@@ -794,6 +824,7 @@
 
         const s = result.stats;
         const diffs = result.diffs || [];
+        if (o.diagnosis) results.appendChild(aiCard(o.diagnosis));
         const confident = diffs.filter((d) => d.confidence >= CONFIDENT_MIN);
         const doubt = diffs.filter((d) => d.confidence < CONFIDENT_MIN);
 
@@ -844,15 +875,14 @@
         // 底部一句话
         lblSum.textContent = summaryText(s, diffs.length);
         lblSum.classList.toggle("ok", diffs.length === 0);
-        btnExport.disabled = diffs.length === 0;
+        btnExport.disabled = diffs.length === 0 && (!o.diagnosis || o.diagnosis.level !== "low");
         api.setBadge(confident.length);
         // 卡片变多会把面板顶出屏幕下半截，渲染完再校一次位置
         setTimeout(keepInView, 0);
       },
     };
 
-    /** 单条差异卡片：整块可点，复制工单号 */
-    function card(d) {
+    /** AI 质量诊断卡：先告诉用户“这批结果可不可信”，再让他看差异 */     function aiCard(d) {       const level = d.level || "medium";       const box = el("div", `ai-box ${level}`);       const top = el("div", "ai-top");       const score = el("div", "ai-score", String(d.score == null ? "?" : d.score));       const copy = el("div", "ai-copy");       copy.appendChild(el("div", "t", `AI 诊断 · ${d.levelLabel || "需要抽查"}`));       copy.appendChild(el("div", "s", d.headline || "建议人工抽查后再修改台账"));       top.append(score, copy);       box.appendChild(top);        const reasons = (d.reasons || []).slice(0, 3);       if (reasons.length) {         const list = el("div", "ai-reasons");         for (const r of reasons) {           const line = el("div", "ai-reason");           const b = document.createElement("b");           b.textContent = r.title || "风险";           line.appendChild(b);           line.appendChild(document.createTextNode("：" + (r.detail || "")));           list.appendChild(line);         }         box.appendChild(list);       }        const actions = (d.actions || []).slice(0, 3);       if (actions.length) {         const acts = el("div", "ai-actions");         for (const a of actions) acts.appendChild(el("div", "a", "→ " + a));         box.appendChild(acts);       }        const foot = el("div", "ai-foot");       foot.appendChild(el("div", "note", "本地可解释模型 · 数据不上传"));       let sent = false;       const feedback = (verdict, label) => {         if (sent) return;         sent = true;         yes.disabled = true;         no.disabled = true;         if (h.onAiFeedback) h.onAiFeedback({ verdict, diagnosis: d });         api.toast(label);       };       const yes = el("button", "mini-btn", "结果可信");       const no = el("button", "mini-btn", "有误报");       yes.addEventListener("click", () => feedback("helpful", "已记录：结果可信"));       no.addEventListener("click", () => feedback("false_positive", "已记录：存在误报"));       foot.append(yes, no);       box.appendChild(foot);       return box;     }      /** 单条差异卡片：整块可点，复制工单号 */     function card(d) {
       const cls = KIND_CLASS[d.kind] || "";
       const box = el("div", `card ${cls}`);
       const top = el("div", "top");

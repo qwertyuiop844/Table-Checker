@@ -378,15 +378,101 @@
     return { total, pages, page, raw: blob.slice(0, 80) };
   }
 
+  // ------------------------------------------------------ 表格连续性
+  /** 表格元素相同或互为祖先/后代，视为同一块表 */
+  function sameTableElement(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    try {
+      return Boolean(a.contains && a.contains(b)) || Boolean(b.contains && b.contains(a));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function candidateHeaderNames(candidate) {
+    const rows = (candidate && candidate.rows) || [];
+    const head = ledgerCore.detectHeaderRow(rows, Math.min(rows.length, 10));
+    if (head.headerIndex < 0) return [];
+    return (rows[head.headerIndex] || []).map((c) => String(c == null ? "" : c).trim()).filter(Boolean);
+  }
+
+  function headerAffinity(a, b) {
+    const norm = (x) => String(x == null ? "" : x).toLowerCase().replace(/\s+/g, "");
+    const A = new Set((a || []).map(norm).filter(Boolean));
+    const B = new Set((b || []).map(norm).filter(Boolean));
+    if (!A.size || !B.size) return 0;
+    let hit = 0;
+    for (const x of A) if (B.has(x)) hit++;
+    return hit / Math.min(A.size, B.size);
+  }
+
+  /**
+   * 翻页/横滑时优先继续读“刚才那张表”。
+   * 如果当前屏找不到它，就返回 null 让上层跳过本屏，而不是随手换一张小表。
+   */
+  function pickPreferred(cands, preferEl, preferHeaders) {
+    if (preferEl) {
+      const hit = cands.find((c) => sameTableElement(c.el, preferEl));
+      if (hit) {
+        const head = ledgerCore.detectHeaderRow(hit.rows, Math.min(hit.rows.length, 10));
+        const maxCols = (hit.rows || []).reduce((m, r) => Math.max(m, r.length), 0);
+        const aff = headerAffinity(candidateHeaderNames(hit), preferHeaders);
+        // 表头被横滑出可视区时，同一张表的表体还在。
+        // 如果列数足够，就用上一屏锁定的表头恢复；单列残片绝不能硬套。
+        if (head.headerIndex < 0 && preferHeaders && preferHeaders.length >= 2 &&
+            maxCols >= Math.max(3, Math.floor(preferHeaders.length * 0.8))) {
+          return { cand: hit, score: scoreRows(hit.rows), preferred: true, synthesizeHeader: true, affinity: 0 };
+        }
+        if (scoreRows(hit.rows) >= 12 && (!preferHeaders || preferHeaders.length < 2 || aff >= 0.6)) {
+          return { cand: hit, score: scoreRows(hit.rows), preferred: true, affinity: aff };
+        }
+      }
+    }
+    if (preferHeaders && preferHeaders.length >= 2) {
+      let best = null;
+      let bestAff = 0;
+      for (const c of cands) {
+        const aff = headerAffinity(candidateHeaderNames(c), preferHeaders);
+        if (aff > bestAff) {
+          bestAff = aff;
+          best = c;
+        }
+      }
+      if (best && bestAff >= 0.6 && scoreRows(best.rows) >= 12) {
+        return { cand: best, score: scoreRows(best.rows), preferred: true, affinity: bestAff };
+      }
+    }
+    return null;
+  }
   // -------------------------------------------------------------- 主入口
   /**
    * 读当前页面上的工单。
    * @returns {{ok:boolean, orders:Array, rows:string[][], info:object, candidates:number}}
    */
-  function readPage() {
+  function readPage(opts) {
+    const o = opts || {};
     const cands = collectCandidates();
-    const picked = pickBest(cands);
+    const hasPreference = Boolean(o.preferEl) || Boolean(o.preferHeaders && o.preferHeaders.length);
+    const preferred = hasPreference ? pickPreferred(cands, o.preferEl, o.preferHeaders) : null;
+    const picked = hasPreference ? preferred : pickBest(cands);
     const pagination = readPagination();
+
+    if (hasPreference && !picked) {
+      return {
+        ok: false,
+        orders: [],
+        rows: [],
+        candidates: cands.length,
+        pagination,
+        info: {
+          tableChanged: true,
+          warnings: [
+            "当前屏找不到刚才那张表（可能是表头被横滑走了，或页面切到了另一张表）。这一屏没有累计。请滚回原表/看清列名，或点「清空」重新开始。",
+          ],
+        },
+      };
+    }
 
     if (!picked) {
       return {
@@ -398,7 +484,9 @@
         info: {
           warnings: [
             cands.length
-              ? `页面上找到 ${cands.length} 个类似表格的结构，但都没认出来（没找到表头行，或找不到能对齐的编号列）。`
+              ? (cands.some((c) => ledgerCore.isMostlyNumericDataRow((c.rows || [])[0]))
+                  ? "这一屏看起来只有表体、没有读到表头（第一条数据被识别成了数值列）。请滚到能看见列名/年份表头的位置再识别；本屏不会累计。"
+                  : `页面上找到 ${cands.length} 个类似表格的结构，但都没认出来（没找到表头行，或找不到能对齐的编号列）。`)
               : "页面上没有找到表格。请确认当前显示的是列表页（不是详情页）。",
           ],
         },
@@ -408,7 +496,12 @@
     // scanLimit 原来是 5 —— 页面顶部通常只有标题那几行，够了。
     // 但有些页面（报表、看板）标题占三四行、表头在第 5 行以后，
     // 放宽到 10 跟台账侧保持一致，少一类"页面上读不出表头"。
-    const rows = picked.cand.rows;
+    let rows = picked.cand.rows;
+    let synthesizedHeader = false;
+    if (picked.synthesizeHeader && o.preferHeaders && o.preferHeaders.length) {
+      rows = [o.preferHeaders.slice()].concat(rows);
+      synthesizedHeader = true;
+    }
     const stitched = !!picked.cand.stitched;
     const parsed = ledgerCore.parseRows(rows, { source: "system", scanLimit: 10 });
     const warnings = parsed.warnings.slice();
@@ -416,6 +509,9 @@
       warnings.push(
         `页面把这张表拆成了几块（左侧名称列 + 右侧数据区），已按位置拼回一张，共 ${rows.length} 行`
       );
+    }
+    if (synthesizedHeader) {
+      warnings.push("这一屏表头暂时不可见，已按上一屏锁定的表头恢复读取；请确认列没有发生改版。");
     }
 
     // 每列的名字 / 值类型 / 样本值：后面要靠它跟台账的列配对
@@ -438,6 +534,8 @@
       pagination,
       info: {
         kind: picked.cand.kind,
+        el: picked.cand.el,
+        tableBadge: String((picked.cand.el && picked.cand.el.tagName) || ""),
         stitched,
         columns: parsed.columns,
         headerIndex: parsed.headerIndex,
@@ -456,6 +554,8 @@
     pickBest,
     readPagination,
     scoreRows,
+    pickPreferred,
+    headerAffinity,
     stitchSplitTables,
     firstColumnMostlyEmpty,
   };

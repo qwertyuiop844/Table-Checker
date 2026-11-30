@@ -304,12 +304,16 @@
    */
   function pairColumns(sysMeta, ledMeta, opts) {
     const o = opts || {};
-    const sysKey = o.sysKeyCi == null ? -1 : o.sysKeyCi;
-    const ledKey = o.ledKeyCi == null ? -1 : o.ledKeyCi;
+    // 对齐键可能是单列，也可能是复合键（数组）。复合键的每一列都已被拿去
+    // 配对记录行，不能再次参与内容比对，否则会把“配对依据”误报成差异。
+    const keySet = (v) => new Set(
+      (Array.isArray(v) ? v : [v]).filter((ci) => Number.isInteger(ci) && ci >= 0)
+    );
+    const sysKeys = keySet(o.sysKeyCi);
+    const ledKeys = keySet(o.ledKeyCi);
 
-    const sys = (sysMeta || []).filter((c) => c.ci !== sysKey && c.name && c.type !== "empty");
-    const led = (ledMeta || []).filter((c) => c.ci !== ledKey && c.name && c.type !== "empty");
-
+    const sys = (sysMeta || []).filter((c) => !sysKeys.has(c.ci) && c.name && c.type !== "empty");
+    const led = (ledMeta || []).filter((c) => !ledKeys.has(c.ci) && c.name && c.type !== "empty");
     const usedSys = new Set();
     const usedLed = new Set();
     const pairs = [];

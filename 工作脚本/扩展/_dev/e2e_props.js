@@ -69,6 +69,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(/6\s*条/.test(all), `面板没显示 6 条：${all}`);
 
   console.log("\n✓ 没有编号列的表也能读入，6 条，且说明了按什么对齐");
+  p.close();
+  process.exit(0);
 })().catch((e) => {
   console.error("失败:", e.message);
   process.exit(1);

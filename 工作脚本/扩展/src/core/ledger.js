@@ -234,6 +234,46 @@
    *   - 下面至少 2 行有数据，且列数不比你少太多（挡掉"统计周期：… 维护人：…"这种说明行）；
    *   - 表头有值的列，下面得填得住（非空率 >= 0.4）。
    */
+  /** 单元格是否像一个数值/金额，而不是列名 */
+  function isValueLikeText(s) {
+    let t = nz.toHalfwidth(String(s == null ? "" : s)).replace(/\s+/g, "");
+    t = t.replace(/[,，]/g, "");
+    return /^[¥$€£]?[（(]?[-+]?(?:\d+\.?\d*|\.\d+)[)）]?(?:%|‰|万亿|千万|百万|亿|万|千|百|元|人民币|块)?$/i.test(t);
+  }
+
+  /** 期间类列名：2025 / 2025年 / 2025-12-31 / 2025Q4 / 1月 / Q1 */
+  function isPeriodHeaderToken(s) {
+    let t = nz.toHalfwidth(String(s == null ? "" : s)).replace(/\s+/g, "");
+    t = t.replace(/(报告期|期末|期初|年度|年报|中报|半年报|一季报|三季报|季度)/g, "");
+    if (/^(19|20)\d{2}(?:Q[1-4]|[-/.]\d{1,2}(?:[-/.]\d{1,2})?)?$/i.test(t)) return true;
+    return /^(?:第?[1-4一二三四]季度?|Q[1-4]|\d{1,2}月)$/i.test(t);
+  }
+
+  function isPeriodHeaderRow(cells) {
+    const list = (cells || []).map((c) => String(c == null ? "" : c).trim()).filter(Boolean);
+    if (list.length < 2) return false;
+    return list.slice(1).every(isPeriodHeaderToken);
+  }
+
+  /**
+   * 这是不是一条“数据行”而不是表头？
+   * 典型误判：横向滚动后表头不在 DOM 里，第一行数据
+   * 「归母净利润(元) | 1347.78亿 | 1266.07亿 …」被当成列名。
+   */
+  function isMostlyNumericDataRow(cells) {
+    const list = (cells || []).map((c) => String(c == null ? "" : c).trim()).filter(Boolean);
+    if (list.length < 3) return false;
+    const numeric = list.filter(isValueLikeText).length;
+    if (numeric / list.length < 0.6) return false;
+    if (isPeriodHeaderRow(list)) return false;
+    return true;
+  }
+
+  /** 会不会是“值被当成了列名”。年份类列名例外。 */
+  function isSuspiciousHeaderCell(s) {
+    return isValueLikeText(s) && !isPeriodHeaderToken(s);
+  }
+
   function headerCandidateScore(rows, i, limit) {
     const cells = (rows[i] || []).map((c) => String(c == null ? "" : c).trim());
     const nonEmpty = cells.filter(Boolean);
@@ -254,6 +294,10 @@
       }
       if (aboveHasText) return -1;
     }
+
+    // 只要这行的大部分单元格像金额/百分比、又不是年份表头，就判为数据行。
+    // 这一步专治“横向滚动后表头没读进来，第一条数据被当表头”。
+    if (isMostlyNumericDataRow(nonEmpty)) return -1;
 
     const below = [];
     for (let r = i + 1; r < rows.length && below.length < 20; r++) {
@@ -511,7 +555,10 @@
         return {
           headerIndex: headerIdx, columns: hits, headerTexts, warnings,
           keyColumn, keyReason, keyCols: cols, rowOrder,
-          softKey: !!guess.softKey, candidates: guess.candidates,
+          // 复合键也是推断出来的“结构键”，不是真编号；后续必须原文比较，
+          // 否则 class-name+string 和 classname+string 会被工单号规则撞成一个。
+          softKey: !!guess.softKey || cols.length > 1 || rowOrder,
+          candidates: guess.candidates,
         };
       }
       warnings.push("找不到可以用来对齐的列（需要一列每行都不同，比如编号）");
@@ -583,6 +630,7 @@
     const dupSeq = {}; // 软键重复时的编号计数器
     const dupNames = []; // 收集重复的键名，最后汇总成一条提示
     const softKey = !!head.softKey;
+    let rowSeq = 0; // 行序键按“第几条数据”编号，不按 Excel 物理行号
     const colCount = head.headerTexts && head.headerTexts.byIndex
       ? Object.keys(head.headerTexts.byIndex).length
       : 0;
@@ -625,8 +673,12 @@
         // 套用工单号的大小写/连字符归一化会把它们撞成一个。
         orderId = softKey ? rawId : nz.normalizeOrderId(rawId);
       } else {
-        rawId = String(excelRow);
-        orderId = "@" + excelRow;
+        // 行序对齐必须从“第一条数据”开始数，不能直接用 Excel 物理行号。
+        // 两边标题/说明行数不同很常见，用物理行号会出现台账 @4 对页面 @2、
+        // 明明有数据却一条都对不上的情况。
+        rowSeq++;
+        rawId = String(rowSeq);
+        orderId = "@" + rowSeq;
       }
       if (!orderId) continue;
 
@@ -691,6 +743,7 @@
 
   GD.ledger = {
     ALIASES, FIELDS, detectHeaderRow, parseRows, guessKeyColumn, columnStats, looksLikeKeyName,
+    isValueLikeText, isPeriodHeaderToken, isPeriodHeaderRow, isMostlyNumericDataRow, isSuspiciousHeaderCell,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = GD.ledger;

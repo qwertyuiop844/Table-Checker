@@ -24,20 +24,24 @@
   const POS_KEY = "panel_pos";
   const BALL_KEY = "ball_pos";
   const HINT_KEY = "hint_drag_shown";
+  const AI_FEEDBACK_KEY = "ai_feedback_log";
   const MUTATION_DEBOUNCE_MS = 700;
 
   const state = {
     ui: null,
     ledger: null,        // {name, orders, sheet, headerIndex}
-    session: new Map(),  // 归一化工单号 → 工单对象
+    session: new Map(),  // 本轮累积的记录（键由 session.js 生成，兼容重复编号/软键）
     rounds: 0,
     finalized: false,
-    lastPageIds: "",
+    lastPageSig: "",
     result: null,
-    pairsInfo: null,     // 当前页与台账的列配对结果
-    sysHeaders: [],      // 页面上这一张表的表头（导出报告时按它出列）
-    sysMeta: [],         // 页面侧的列元信息（手动调列的候选）
-    sysKey: -1,          // 页面侧的对齐键列，配对时排除
+    pairsInfo: null,     // 累积表格与台账的列配对结果
+    sysHeaders: [],      // 累积表头（导出报告时按它出列）
+    sysMeta: [],         // 累积列的元信息（横向滑动后也不会丢列）
+    sysKey: -1,          // 累积表里的对齐键列，配对时排除
+    layoutMeta: [],       // 当前表的规范列布局
+    tableEl: null,         // 本轮锁定的表格元素，翻页/横滑时优先继续读它
+    tableHeaders: [],      // 本轮锁定表的表头，元素被重绘时按表头找回同一张表
     sysSig: "",          // 页面列名指纹：换了表就作废手动配对
     forcedPairs: null,   // 用户手动指定的 [{sysCi, ledCi}]，null = 全自动
     pageWarnings: [],    // 上一次扫描的提示，手动重算时要一并带上
@@ -68,6 +72,49 @@
 
   function toast(msg) {
     if (state.ui) state.ui.toast(msg);
+  }
+
+  /** 给一次核对结果附加本地 AI 质量诊断，不发网络请求 */
+  function attachDiagnosis(result) {
+    if (!result || !GD.diagnose || !GD.diagnose.diagnose) return null;
+    const diagnosis = GD.diagnose.diagnose(result, {
+      session: state.session,
+      systemMeta: state.sysMeta,
+      warnings: state.pageWarnings,
+      rounds: state.rounds,
+      finalized: state.finalized,
+      forcedPairs: Boolean(state.forcedPairs),
+    });
+    result.aiDiagnosis = diagnosis;
+    return diagnosis;
+  }
+
+  /** 用户对 AI 诊断的“准确/误报”反馈只存本机，用于后续评估模型 */
+  async function saveAiFeedback(payload) {
+    if (!payload || !payload.diagnosis) return;
+    const d = payload.diagnosis;
+    const entry = {
+      at: new Date().toISOString(),
+      verdict: payload.verdict || "unknown",
+      ledger: state.ledger ? state.ledger.name : "",
+      score: d.score,
+      level: d.level,
+      reasonCodes: (d.reasons || []).map((x) => x.code),
+      metrics: d.metrics,
+      rounds: state.rounds,
+      finalized: state.finalized,
+    };
+    try {
+      const got = await chrome.storage.local.get(AI_FEEDBACK_KEY);
+      const list = Array.isArray(got && got[AI_FEEDBACK_KEY]) ? got[AI_FEEDBACK_KEY] : [];
+      list.push(entry);
+      while (list.length > 100) list.shift();
+      await chrome.storage.local.set({ [AI_FEEDBACK_KEY]: list });
+      toast("已记录这次反馈，只保存在本机");
+    } catch (e) {
+      console.warn("[表格核对助手] AI 反馈保存失败：", e && e.message);
+      toast("反馈保存失败，但不影响本次核对");
+    }
   }
 
   // ------------------------------------------------------------ 台账
@@ -124,7 +171,10 @@
     state.session.clear();
     state.rounds = 0;
     state.finalized = false;
-    state.lastPageIds = "";
+    state.lastPageSig = "";
+    state.layoutMeta = [];
+    state.tableEl = null;
+    state.tableHeaders = [];
     state.result = null;
     // 换了台账 → 列号的含义全变了，手动配对必须作废，否则会安静地比错列
     state.forcedPairs = null;
@@ -245,37 +295,67 @@
   }
 
   // ------------------------------------------------------------ 扫描
+  function mergeWarnings(dst, src) {
+    for (const w of src || []) {
+      if (w && !dst.includes(w)) dst.push(w);
+    }
+    return dst;
+  }
+
   function scanCurrentPage() {
-    const page = GD.scan.readPage();
+    const page = GD.scan.readPage({ preferEl: state.tableEl, preferHeaders: state.tableHeaders });
     if (!page.ok) {
       state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
+      if (page.info.tableChanged) toast("当前屏找不到刚才那张表，本屏没有累计");
       return null;
     }
+    if (!GD.session) throw new Error("记录累积模块没有加载");
 
-    // 这一页的工单号签名：用来区分"真的翻页了"和"同一页被页面自己改了一下"。
-    // 后者很常见（分页器文字、行高、loading 占位都在变），重复识别只会让
-    // 「本页 8 条，新增 8」在两秒内闪成「本页 8 条，没有新单」，看着像出了 bug。
-    const sig = page.orders.map((o) => nz.normalizeOrderId(o.orderId)).filter(Boolean).join("|");
-    const sameAsLast = sig === state.lastPageIds;
-    state.lastPageIds = sig;
-
-    // 并进本轮集合：同一单重复出现、两页有重叠行，都只算一条
-    let added = 0;
-    for (const o of page.orders) {
-      const key = nz.normalizeOrderId(o.orderId);
-      if (!key) continue;
-      if (!state.session.has(key)) added++;
-      state.session.set(key, o);
+    // 页面数据先并入“规范列布局”。左右滑动时 DOM 可能只给出一部分列，
+    // 同名列会回到原位置，新列追加到右边；同一条记录的不同列因此能拼回一行。
+    const pageMeta = page.info.columnMeta || [];
+    // 横向滚动后如果表头没有读进来，页面会把第一条数据当表头，
+    // 列名就会变成「1347.78亿」这种数值。此时宁可本屏不累计，
+    // 也不能把同一张表错位后再加一遍。
+    const suspiciousCols = pageMeta.filter((c) => GD.ledger.isSuspiciousHeaderCell(c.name));
+    if (suspiciousCols.length >= 2) {
+      const msg = "这一屏没有读到可靠表头（列名像数据值）。请滚到看得见列名的位置再识别；这一屏没有计入。";
+      state.ui.setPage("表头不可靠，本次未累计", "empty");
+      toast(msg);
+      return null;
     }
-    if (!sameAsLast) state.rounds++;
+    state.tableEl = page.info.el || state.tableEl;
+    state.tableHeaders = pageMeta.map((c) => c.name).filter(Boolean);
+    const layout = GD.session.mergeLayout(state.layoutMeta, pageMeta);
+    state.layoutMeta = layout.meta;
+    const alignedOrders = page.orders.map((o) =>
+      GD.session.alignOrder(o, pageMeta, layout.map, state.layoutMeta.length)
+    );
 
-    // 又出现了新工单 → 说明页还没翻完，之前"已经翻完"的结论作废
-    if (added > 0) state.finalized = false;
+    // 指纹包含表头与每个单元格内容：同一批编号但状态变了、或横向滚出更多列，
+    // 也必须重新核对，不能只看工单号就判定“已看过”。
+    const sig = GD.session.pageSignature(alignedOrders, state.layoutMeta);
+    const sameAsLast = sig === state.lastPageSig;
+    state.lastPageSig = sig;
+
+    const merged = GD.session.addPage(state.session, alignedOrders);
+    const added = merged.added;
+    if (!sameAsLast) {
+      state.rounds++;
+      // 只要页面变了，之前“都翻完了”的结论就作废。
+      state.finalized = false;
+    }
+
+    state.sysMeta = state.layoutMeta;
+    state.sysHeaders = state.layoutMeta.map((c) => ({ ci: c.ci, name: c.name }));
+    state.sysKey = GD.session.remapKey(page.info.keyColumn, layout.map);
+    state.pageWarnings = mergeWarnings(state.pageWarnings, page.info.warnings);
 
     const pg = page.pagination;
     let pageText = `本页 ${page.orders.length} 条`;
     if (added > 0) pageText += `，新增 ${added}`;
-    else if (sameAsLast) pageText += `，已看过`;   // 重复触发，别写成"没有新单"
+    else if (merged.updated > 0 && !sameAsLast) pageText += `，更新 ${merged.updated}`;
+    else if (sameAsLast) pageText += `，已看过`;
     else pageText += `，没有新单`;
     if (pg) {
       const bits = [];
@@ -293,7 +373,7 @@
       pages: pg && pg.pages,
     });
 
-    return { page, added, sameAsLast };
+    return { page, pageMeta, alignedOrders, added, updated: merged.updated, sameAsLast };
   }
 
   // ------------------------------------------------------------ 列配对
@@ -306,19 +386,29 @@
    */
   function buildPairs(pageInfo, opts) {
     if (!GD.columns || !state.ledger) return null;
-    const sysMeta = (pageInfo && pageInfo.columnMeta) || [];
-    if (!sysMeta.length) return null;
 
-    // 换了一张表（列名全变了）→ 之前手动指定的列号指向的已经不是同一列，
-    // 继续用只会静默地比错，直接作废、退回自动。
-    const sig = sysMeta.map((c) => c.name).join("\u0001");
-    if (state.sysSig && state.sysSig !== sig && state.forcedPairs) {
+    // 从台账预览开始，还没有扫过页面：先把当前页布局立起来。
+    if (!state.sysMeta.length && pageInfo && (pageInfo.columnMeta || []).length) {
+      const layout = GD.session.mergeLayout([], pageInfo.columnMeta);
+      state.layoutMeta = layout.meta;
+      state.sysMeta = layout.meta;
+      state.sysHeaders = layout.meta.map((c) => ({ ci: c.ci, name: c.name }));
+      state.sysKey = GD.session.remapKey(pageInfo.keyColumn, layout.map);
+    }
+    if (!state.sysMeta.length) return null;
+
+    const names = state.sysMeta.map((c) => c.name);
+    const sig = names.join("\u0001");
+
+    // 横向滚动只会在右边追加新列，旧列号不变，手动配对仍然有效。
+    // 只有列被删除/重排时才作废旧的手动配对，避免安静地比错列。
+    const prev = state.sysSig ? state.sysSig.split("\u0001") : [];
+    const appendOnly = names.length >= prev.length && prev.every((n, i) => n === names[i]);
+    if (state.sysSig && state.sysSig !== sig && state.forcedPairs && !appendOnly) {
       state.forcedPairs = null;
       toast("页面上的表变了，手动配的列已还原成自动");
     }
     state.sysSig = sig;
-    state.sysMeta = sysMeta;
-    state.sysKey = pageInfo && pageInfo.keyColumn != null ? pageInfo.keyColumn : -1;
 
     refreshPairs(Boolean(opts && opts.recompute));
     return state.pairsInfo;
@@ -372,8 +462,9 @@
     for (const w of state.pageWarnings || []) {
       if (!result.warnings.includes(w)) result.warnings.push(w);
     }
+    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: state.finalized });
+    state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
   }
 
   function updateCompareLine(info) {
@@ -419,9 +510,7 @@
 
       state.watch = true; // 用过一次之后开始盯页面变化
 
-      // 表头信息先立好：手动调列时用它出报告列，不用再扫一遍页
-      state.sysHeaders = (page.info.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name }));
-      state.pageWarnings = page.info.warnings || [];
+      // 表头/告警已由 scanCurrentPage() 按累积布局维护好，这里只负责配对和核对。
       const pairsInfo = buildPairs(page.info) || state.pairsInfo;
       const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
         ledgerPath: state.ledger.name,
@@ -438,8 +527,9 @@
         if (!result.warnings.includes(w)) result.warnings.push(w);
       }
 
+      const diagnosis = attachDiagnosis(result);
       state.result = result;
-      state.ui.renderResult(result, { finalized: state.finalized });
+      state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
       if (o.toast !== false) {
         toast(`核对完成，发现 ${result.diffs.length} 处差异`);
       }
@@ -479,9 +569,45 @@
       systemHeaders: state.sysHeaders || [],
       ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
     });
+    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: true });
+    state.ui.renderResult(result, { finalized: true, diagnosis });
     toast(result.diffs.length ? `共 ${result.diffs.length} 处差异` : "全部对得上");
+  }
+
+  /** 清空本轮识别记录，但保留已选台账；换筛选、换表或翻错页时用 */
+  function resetCollected(showToast) {
+    state.session.clear();
+    state.rounds = 0;
+    state.finalized = false;
+    state.lastPageSig = "";
+    state.result = null;
+    state.pairsInfo = null;
+    state.sysMeta = [];
+    state.sysHeaders = [];
+    state.sysKey = -1;
+    state.sysSig = "";
+    state.forcedPairs = null;
+    state.layoutMeta = [];
+    state.tableEl = null;
+    state.tableHeaders = [];
+    state.pageWarnings = [];
+
+    if (state.ui) {
+      state.ui.setSession({ count: 0 });
+      state.ui.renderResult(null);
+      state.ui.closePairEditor();
+      state.ui.setPage("尚未识别", "empty");
+      state.ui.setCompare("待识别", "empty");
+    }
+    // 重新探一眼当前表，让「比对」行尽早显示准备比哪些列。
+    try {
+      const probe = GD.scan.readPage();
+      if (probe.ok && state.ledger) buildPairs(probe.info);
+    } catch (_) {
+      /* 只是预告，失败不影响重置 */
+    }
+    if (showToast) toast("已清空本轮识别，可以重新开始翻页");
   }
 
   // ------------------------------------------------------------ 页面监听
@@ -489,30 +615,43 @@
     if (state.observer) return;
 
     const host = state.ui.host;
-    state.observer = new MutationObserver((records) => {
-      // 自己面板的 DOM 变化不算页面翻页，否则会自己触发自己
-      let external = false;
-      for (const r of records) {
-        const t = r.target;
-        if (t && (t === host || host.contains(t) || (t.getRootNode && t.getRootNode() === host.shadowRoot))) {
-          continue;
-        }
-        if (r.target && r.target.nodeType === 1 && r.target.closest && r.target.closest(".host")) continue;
-        external = true;
-        break;
-      }
-      if (!external) return;
+    const isOwnNode = (node) => {
+      if (!node) return false;
+      if (node === host || host.contains(node)) return true;
+      if (node.getRootNode && node.getRootNode() === host.shadowRoot) return true;
+      if (node.nodeType === 1 && node.closest && node.closest(".host")) return true;
+      return false;
+    };
 
+    function scheduleAutoCheck(retry = 1) {
       clearTimeout(state.debounceTimer);
       state.debounceTimer = setTimeout(() => {
-        if (!state.watch || state.busy || !state.ledger) return;
+        if (!state.watch || !state.ledger) return;
+        // 正在核对时页面又变了：稍后再试，不能把这次变化永久吞掉。
+        if (state.busy) {
+          scheduleAutoCheck();
+          return;
+        }
         const scanned = scanCurrentPage();
-        if (!scanned) return;
-        // 同一页被重复触发（分页器文字、行高变化等），结论不会变，别再算一遍
+        if (!scanned) {
+          // 横滑/翻页时 DOM 可能先渲染出半张表，稍后再给一次机会。
+          if (retry > 0) scheduleAutoCheck(retry - 1);
+          return;
+        }
+        // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
         if (scanned.sameAsLast && scanned.added === 0) return;
-        // 页面内容变了就重算，让用户在翻页时立刻看到新结果
         runCheck({ toast: false, scanned });
       }, MUTATION_DEBOUNCE_MS);
+    }
+
+    state.observer = new MutationObserver((records) => {
+      // 自己面板的 DOM 变化不算页面翻页，否则会自己触发自己
+      for (const r of records) {
+        if (!isOwnNode(r.target)) {
+          scheduleAutoCheck();
+          return;
+        }
+      }
     });
 
     state.observer.observe(document.documentElement, {
@@ -520,6 +659,12 @@
       subtree: true,
       characterData: true,
     });
+
+    // 上下无限滚动、左右滑动表格时，DOM 不一定有 childList 变化。
+    // 用捕获阶段监听所有滚动容器，滚动停止后再读一次；虚拟列表/虚拟列也能接住。
+    window.addEventListener("scroll", (e) => {
+      if (!isOwnNode(e.target)) scheduleAutoCheck();
+    }, true);
   }
 
   // ------------------------------------------------------------ 导出
@@ -545,6 +690,7 @@
       state.ui = GD.ui.create({
         onPickLedger: pickLedger,
         onRescan: () => runCheck(),
+        onReset: () => resetCollected(true),
         onRun: () => runCheck(),
         onFinalize: finalizeSession,
         onExport: exportReport,
@@ -555,6 +701,7 @@
           state.forcedPairs = pairs && pairs.length ? pairs : null;
           refreshPairs(true);
         },
+        onAiFeedback: saveAiFeedback,
         onPairsReset: () => {
           state.forcedPairs = null;
           refreshPairs(true);
@@ -590,6 +737,8 @@
     toggle,
     _state: state,
     _runCheck: runCheck,
+    _scan: scanCurrentPage,
     _finalize: finalizeSession,
+    _reset: resetCollected,
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

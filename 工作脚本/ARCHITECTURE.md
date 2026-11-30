@@ -284,11 +284,13 @@ class App:
   src/core/xlsx.js        零依赖 xlsx 解析（ZIP 目录 + DecompressionStream）
   src/core/ledger.js      ←→ app/io/ledger.py           }
   src/core/columns.js     列配对 + 逐列判等（桌面版无对应，扩展独有）
+  src/core/session.js     翻页/滚动累积：软键、重复编号、规范列布局（扩展独有）
   src/core/reconcile.js   ←→ app/core/reconcile.py      } 逐项对照 34 项
-  src/core/report.js      ←→ app/core/report.py         5 个 sheet，openpyxl 校验
+  src/core/diagnose.js    本地可解释 AI 质量诊断（风险分 / 原因 / 动作）
+  src/core/report.js      ←→ app/core/report.py         6 个 sheet（含 AI诊断），openpyxl 校验
   src/page/scan.js        在 DOM 里找工单表格（表头关键词 + 列形态 + 分页信息）
   src/page/ui.js          Shadow DOM 面板（.:host 隔离，宿主 pointer-events:none）
-  src/page/main.js        状态机：台账 / 会话累积 / 防抖监听 / 「都翻完了」/ 导出
+  src/page/main.js        状态机：台账 / 主表锁定 / 会话累积 / 防抖+滚动监听 / AI 诊断 / 导出
   _dev/                   测试专用，一律不打包（见 tools/pack_ext.py 的白名单）
 ```
 
@@ -321,26 +323,28 @@ compareValues(a, b, type)  数字/日期归一化；电话/编码严格；短文
 **角色只在两边都认出且同类时才启用**（走老的语义规则：状态按等价、负责人容错 0.6、电话严格）。
 只有一边认得出时一律走通用逐列比——否则会去读对侧不存在的字段，差异被静默吞掉（E37 的坑）。
 
-**兼容策略**：`reconcile()` 不传 `columnPairs` 时完全走老的四类字段逻辑。
+**兼容策略**：`reconcile()` 不传 `columnPairs` 时完全走老的四类字段逻辑；传了空数组 `[]` 表示“通用模式但一列没配上”，必须真的不比内容。
 桌面版与一致性测试都走这条，所以通用化没有改动它们的行为（`generic_parity_test.js` 专门守这一点）。
 
 ### 扩展特有的两点
 
 1. **注入时机**：`activeTab` 意味着必须由用户手势触发，所以只能走 `action.onClicked`。
    已注入过则 `toggle()`，不重建面板。
-2. **页面监听**：`MutationObserver` + 700ms 防抖，但要先算"页面工单号签名"，
-   签名没变就跳过（否则页面自己抖一下就重复识别，文字会闪）。
+2. **页面监听**：`MutationObserver` + 捕获阶段 `scroll` + 700ms 防抖；
+   页面指纹包含表头和所有单元格内容，编号没变但状态变了也要重算。
 
 ### 测试入口
 
 | 命令 | 覆盖 |
 |---|---|
-| `python ../tools/pack_ext.py` | 打包（白名单，排除 `_dev`） |
+| `powershell -File 工作脚本/打包扩展.ps1` | 打包（只带运行文件，排除 `_dev`） |
 | `node _dev/parity_test.js` | normalize 76 项与 Python 一致 |
 | `node _dev/reconcile_test.js` | 核对结果 34 项与 Python 一致 |
 | `node _dev/near_id_test.js` | 工单号边界（只差一位数字不匹配） |
 | `node _dev/columns_test.js` | 列配对与判等（表头/类型/值/配对，42 项） |
 | `node _dev/generic_parity_test.js` | 通用模式 vs 老模式，12345 数据逐条等价 |
+| `node _dev/accuracy_regression_test.js` | 状态/行序/软键/重复编号/横滑/表头/AI 诊断（37 项） |
+| `node _dev/e2e_accumulation.js 9243` | 真实 Edge：翻页累积 + 左右滑动拼列（11 项） |
 | `node _dev/e2e_inventory.js 9223` | 真实 Edge：任意表格（库存表）全流程 |
 | `node _dev/xlsx_test.js` / `report_test.js` | 解析 105 格 / 报告 5 sheet |
 | `node _dev/e2e.js 9223` | 真实 Edge 全流程（需本地测试页 + 调试端口） |
