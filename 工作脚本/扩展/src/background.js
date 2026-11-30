@@ -19,7 +19,6 @@ const FILES = [
   "src/core/session.js",
   "src/core/coverage.js",
   "src/core/reconcile.js",
-  "src/core/diagnose.js",
   "src/core/report.js",
   "src/page/extract/util.js",
   "src/page/extract/form.js",

@@ -15,7 +15,6 @@ const FILES = [
   "core/columns.js",
   "core/session.js",
   "core/reconcile.js",
-  "core/diagnose.js",
   "page/scan.js",
 ];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

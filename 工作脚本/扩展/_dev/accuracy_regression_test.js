@@ -20,7 +20,6 @@ const columns = require("../src/core/columns.js");
 const reconcile = require("../src/core/reconcile.js");
 const session = require("../src/core/session.js");
 const norm = require("../src/core/normalize.js");
-const diagnose = require("../src/core/diagnose.js");
 const scan = require("../src/page/scan.js");
 
 let pass = 0;
@@ -217,35 +216,6 @@ console.log("\n[9] 横向滚动后没有表头，不能把第一条数据当列�
     `${g.headerIndex}/${g.orders.length}`);
 }
 
-console.log("\n[10] AI 质量诊断能识别“186 条差异”这类高误报结果");
-{
-  const fakeResult = {
-    stats: {
-      systemCount: 41, ledgerCount: 21, matchedCount: 20,
-      fieldMismatch: 165, missingInLedger: 21, pendingMissingInSystem: 1,
-    },
-    diffs: Array.from({ length: 186 }, () => ({})),
-    columnPairs: Array.from({ length: 23 }, () => ({ how: "表头相同" })),
-    columnInfo: { sysOnly: Array.from({ length: 23 }, () => ({ name: "1347.78亿" })), ledOnly: [] },
-    warnings: [],
-  };
-  const meta = Array.from({ length: 48 }, (_, i) => ({
-    name: i < 24 ? (i === 0 ? "科目\\年度" : "2025") : "1347.78亿",
-  }));
-  const d = diagnose.diagnose(fakeResult, { systemMeta: meta, rounds: 2, finalized: false });
-  ok("高误报结果给低可信度", d.score < 40, d.score);
-  ok("能指出数值列名风险", d.reasons.some((r) => r.code === "header_value_columns"));
-  ok("能指出条数差风险", d.reasons.some((r) => r.code === "count_gap"));
-  ok("会明确告诉用户先别改台账", d.actions.some((a) => a.includes("清空")));
-
-  const clean = {
-    stats: { systemCount: 21, ledgerCount: 21, matchedCount: 21, fieldMismatch: 0, missingInLedger: 0, pendingMissingInSystem: 0 },
-    diffs: [], columnPairs: Array.from({ length: 23 }, () => ({ how: "表头相同" })),
-    columnInfo: { sysOnly: [], ledOnly: [] }, warnings: [],
-  };
-  const dc = diagnose.diagnose(clean, { systemMeta: meta.slice(0, 24), rounds: 1, finalized: true });
-  ok("干净结果给高可信度", dc.score >= 85, dc.score);
-}
 console.log("\n[11] 横滑后不能从主财务表切到旁边的小表");
 {
   const mainRows = [

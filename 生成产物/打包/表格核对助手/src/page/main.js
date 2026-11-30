@@ -24,7 +24,6 @@
   const POS_KEY = "panel_pos";
   const BALL_KEY = "ball_pos";
   const HINT_KEY = "hint_drag_shown";
-  const AI_FEEDBACK_KEY = "ai_feedback_log";
   const MUTATION_DEBOUNCE_MS = 700;
 
   const state = {
@@ -82,49 +81,6 @@
 
   function toast(msg) {
     if (state.ui) state.ui.toast(msg);
-  }
-
-  /** 给一次核对结果附加本地 AI 质量诊断，不发网络请求 */
-  function attachDiagnosis(result) {
-    if (!result || !GD.diagnose || !GD.diagnose.diagnose) return null;
-    const diagnosis = GD.diagnose.diagnose(result, {
-      session: state.session,
-      systemMeta: state.sysMeta,
-      warnings: state.pageWarnings,
-      rounds: state.rounds,
-      finalized: state.finalized,
-      forcedPairs: Boolean(state.forcedPairs),
-    });
-    result.aiDiagnosis = diagnosis;
-    return diagnosis;
-  }
-
-  /** 用户对 AI 诊断的“准确/误报”反馈只存本机，用于后续评估模型 */
-  async function saveAiFeedback(payload) {
-    if (!payload || !payload.diagnosis) return;
-    const d = payload.diagnosis;
-    const entry = {
-      at: new Date().toISOString(),
-      verdict: payload.verdict || "unknown",
-      ledger: state.ledger ? state.ledger.name : "",
-      score: d.score,
-      level: d.level,
-      reasonCodes: (d.reasons || []).map((x) => x.code),
-      metrics: d.metrics,
-      rounds: state.rounds,
-      finalized: state.finalized,
-    };
-    try {
-      const got = await chrome.storage.local.get(AI_FEEDBACK_KEY);
-      const list = Array.isArray(got && got[AI_FEEDBACK_KEY]) ? got[AI_FEEDBACK_KEY] : [];
-      list.push(entry);
-      while (list.length > 100) list.shift();
-      await chrome.storage.local.set({ [AI_FEEDBACK_KEY]: list });
-      toast("已记录这次反馈，只保存在本机");
-    } catch (e) {
-      console.warn("[表格核对助手] AI 反馈保存失败：", e && e.message);
-      toast("反馈保存失败，但不影响本次核对");
-    }
   }
 
   // ------------------------------------------------------------ 台账
@@ -644,9 +600,8 @@
     for (const w of state.pageWarnings || []) {
       if (!result.warnings.includes(w)) result.warnings.push(w);
     }
-    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
+    state.ui.renderResult(result, { finalized: state.finalized });
   }
 
   function updateCompareLine(info) {
@@ -709,9 +664,8 @@
         if (!result.warnings.includes(w)) result.warnings.push(w);
       }
 
-      const diagnosis = attachDiagnosis(result);
-      state.result = result;
-      state.ui.renderResult(result, { finalized: state.finalized, diagnosis });
+        state.result = result;
+      state.ui.renderResult(result, { finalized: state.finalized });
       if (o.toast !== false) {
         toast(`核对完成，发现 ${result.diffs.length} 处差异`);
       }
@@ -751,9 +705,8 @@
       systemHeaders: state.sysHeaders || [],
       ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
     });
-    const diagnosis = attachDiagnosis(result);
     state.result = result;
-    state.ui.renderResult(result, { finalized: true, diagnosis });
+    state.ui.renderResult(result, { finalized: true });
     toast(result.diffs.length ? `共 ${result.diffs.length} 处差异` : "全部对得上");
   }
 
@@ -934,7 +887,6 @@
           state.forcedPairs = pairs && pairs.length ? pairs : null;
           refreshPairs(true);
         },
-        onAiFeedback: saveAiFeedback,
         onPairsReset: () => {
           state.forcedPairs = null;
           refreshPairs(true);
