@@ -42,6 +42,11 @@
     layoutMeta: [],       // 当前表的规范列布局
     tableEl: null,         // 本轮锁定的表格元素，翻页/横滑时优先继续读它
     tableHeaders: [],      // 本轮锁定表的表头，元素被重绘时按表头找回同一张表
+    // ---- 统一记录（S2 起旁路运行，S3 的采集预览开始读它）
+    records: [],          // 本屏记录的统一表示（record.js 的 UDR）
+    pageNo: 1,            // 逻辑页号：翻页才加，横向滑动不加
+    pageInfo: null,       // 上一屏的分页文字与编号集合，用来判"换页了没有"
+    recordStats: null,    // 本屏记录数 / 页号 / 换页判定依据（调试与提示用）
     sysSig: "",          // 页面列名指纹：换了表就作废手动配对
     forcedPairs: null,   // 用户手动指定的 [{sysCi, ledCi}]，null = 全自动
     pageWarnings: [],    // 上一次扫描的提示，手动重算时要一并带上
@@ -182,6 +187,11 @@
     state.sysMeta = [];
     state.sysKey = -1;
     state.pageWarnings = [];
+    // 换了台账 = 新的一轮识别，统一记录也要从零开始
+    state.records = [];
+    state.pageNo = 1;
+    state.pageInfo = null;
+    state.recordStats = null;
 
     state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
     state.ui.setSession({ count: 0 });
@@ -302,6 +312,80 @@
     return dst;
   }
 
+  // ------------------------------------------------------------ 统一记录（UDR）
+  // 把表格元素压成一条简短路径。它不要求唯一到像素级，
+  // 只要"同一张表在重绘后仍然得到同一串"就够用——身份判定靠它。
+  function elPath(el) {
+    const parts = [];
+    let node = el;
+    let depth = 0;
+    while (node && node.nodeType === 1 && depth < 6) {
+      const parent = node.parentElement;
+      let i = 0;
+      if (parent) {
+        for (const c of parent.children) {
+          if (c === node) break;
+          i++;
+        }
+      }
+      parts.unshift(`${node.tagName.toLowerCase()}:${i}`);
+      node = parent;
+      depth++;
+    }
+    return parts.join(">");
+  }
+
+  /**
+   * 每屏扫描结束后，把这一屏的记录整理成统一记录，放在 state.records 里。
+   *
+   * 本阶段（S2）它只被测试读，界面还没用到——但页号、身份、重复标记
+   * 从这里开始累积，S3 的采集预览直接读这份数据，后面几阶段不用再回头改核对代码。
+   *
+   * 这里刻意不碰 state.session：比对逻辑一行不动，出问题随时可以只关掉这条旁路。
+   */
+  function syncRecords(page, alignedOrders) {
+    if (!GD.record || !GD.identity) return null;
+    const path = elPath(state.tableEl);
+    const ids = alignedOrders.map((o) => String((o && o.orderId) || ""));
+    const pagination = (page.pagination && page.pagination.raw) || "";
+
+    const boundary = GD.identity.pageBoundary(state.pageInfo, { pagination, ids });
+    if (boundary.isNew) state.pageNo = (state.pageNo || 1) + 1;
+    state.pageNo = state.pageNo || 1;
+    state.pageInfo = { pagination, ids };
+
+    const headers = state.layoutMeta.map((c) => c.name);
+    const roles = state.layoutMeta.map((c) => c.role || "");
+    const records = GD.record.fromOrders(alignedOrders, {
+      headers,
+      roles,
+      keyCols: state.sysKey,
+      origin: {
+        detector: (page.info && page.info.kind) || "table",
+        source: "system",
+        path,
+        region: "主表",
+        page: state.pageNo,
+        scan: state.rounds + 1,
+        url: (global.location && global.location.href) || "",
+        at: Date.now(),
+      },
+    });
+
+    GD.identity.assignRids(records, { source: "system", path, page: state.pageNo });
+    const dupCount = GD.identity.markDuplicates(records);
+
+    state.records = records;
+    state.recordStats = {
+      count: records.length,
+      page: state.pageNo,
+      dup: dupCount,
+      boundary: boundary.reasons,
+      bad: records.filter((r) => GD.record.validate(r).length > 0).length,
+    };
+    return state.recordStats;
+  }
+
   function scanCurrentPage() {
     const page = GD.scan.readPage({ preferEl: state.tableEl, preferHeaders: state.tableHeaders });
     if (!page.ok) {
@@ -349,6 +433,15 @@
     state.sysMeta = state.layoutMeta;
     state.sysHeaders = state.layoutMeta.map((c) => ({ ci: c.ci, name: c.name }));
     state.sysKey = GD.session.remapKey(page.info.keyColumn, layout.map);
+    // 旁路：整理本屏的统一记录（不改动上面的任何判断）
+    // 包一层 try：新层万一在某个页面结构上抛错，也绝不能把已经跑通的识别带崩。
+    try {
+      syncRecords(page, alignedOrders);
+    } catch (e) {
+      state.records = [];
+      state.recordStats = null;
+      if (global.console && console.warn) console.warn("[统一记录] 本屏未生成记录：", e);
+    }
     state.pageWarnings = mergeWarnings(state.pageWarnings, page.info.warnings);
 
     const pg = page.pagination;
@@ -592,6 +685,10 @@
     state.tableEl = null;
     state.tableHeaders = [];
     state.pageWarnings = [];
+    state.records = [];
+    state.pageNo = 1;
+    state.pageInfo = null;
+    state.recordStats = null;
 
     if (state.ui) {
       state.ui.setSession({ count: 0 });

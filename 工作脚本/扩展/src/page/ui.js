@@ -342,7 +342,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.4.0"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.5.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 

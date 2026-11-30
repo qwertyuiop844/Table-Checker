@@ -39,6 +39,9 @@ desktop.ini
 生成产物/示例数据/toolbar API.xlsx
 生成产物/示例数据/表头冻结+左右滑动翻页+全部.xlsx
 
+# 文档流水线中间产物（html / 溯源 yaml，可随时重生成）
+output/
+
 # 上一轮 AI 的交接说明（本地工作文档，不属于交付物）
 HANDOFF.md
 

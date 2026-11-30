@@ -14,6 +14,8 @@ const FILES = [
   "src/core/xlsx.js",
   "src/core/ledger.js",
   "src/core/columns.js",
+  "src/core/record.js",
+  "src/core/identity.js",
   "src/core/session.js",
   "src/core/reconcile.js",
   "src/core/diagnose.js",
