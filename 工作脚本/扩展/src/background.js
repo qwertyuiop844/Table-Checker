@@ -16,6 +16,7 @@ const FILES = [
   "src/core/columns.js",
   "src/core/record.js",
   "src/core/identity.js",
+  "src/core/preview.js",
   "src/core/session.js",
   "src/core/coverage.js",
   "src/core/reconcile.js",
@@ -29,6 +30,7 @@ const FILES = [
   "src/page/pager.js",
   "src/page/scan.js",
   "src/page/ui.js",
+  "src/page/preview.js",
   "src/page/main.js",
 ];
 

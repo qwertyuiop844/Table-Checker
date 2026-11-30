@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工单列表（加载更多）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 16px 20px; background: #f5f6f8; color: #1f2329; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid #e5e6eb; padding: 7px 9px; font-size: 13px; text-align: left; }
+  th { background: #fafbfc; font-weight: 600; }
+  .bar { margin-top: 12px; display: flex; gap: 12px; align-items: center; font-size: 13px; }
+  button { height: 30px; padding: 0 14px; border: 1px solid #c9cdd4; background: #fff; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+  <!-- 用于测试「加载更多 / 无限滚动」这类没有分页控件的页面：
+       点一次按钮就往同一个表格里追加两行，DOM 变了但页号不该变。 -->
+  <table id="grid">
+    <thead>
+      <tr><th style="width:150px">工单编号</th><th>事项名称</th><th style="width:110px">办理状态</th><th style="width:120px">承办单位</th></tr>
+    </thead>
+    <tbody id="tb"></tbody>
+  </table>
+
+  <div class="bar">
+    <span>已显示 <b id="shown">3</b> / <b id="all">7</b> 条</span>
+    <button id="more">加载更多</button>
+  </div>
+
+<script>
+  const ALL = [
+    ["GD20241127001", "楼道堆物影响消防通道", "处理中", "街道办"],
+    ["GD20241127002", "集中供暖温度不达标", "已办结", "供热公司"],
+    ["GD20241127003", "共享单车乱停占压盲道", "待处理", "城管局"],
+    ["GD20241127004", "小区门口路灯连续三晚不亮", "已提交", "市政管理处"],
+    ["GD20241127005", "快递柜超时收费争议", "办理中", "市场监管局"],
+    ["GD20241127006", "早市摊贩喇叭噪音扰民", "处理中", "城管局"],
+    ["GD20241127007", "老旧小区加装电梯咨询", "待处理", "住建局"]
+  ];
+
+  let shown = 3;
+
+  function render() {
+    document.getElementById("tb").innerHTML = ALL.slice(0, shown).map((r) =>
+      `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`
+    ).join("");
+    document.getElementById("shown").textContent = shown;
+    document.getElementById("all").textContent = ALL.length;
+    document.getElementById("more").disabled = shown >= ALL.length;
+  }
+
+  document.getElementById("more").onclick = () => {
+    shown = Math.min(ALL.length, shown + 2);
+    render();
+  };
+
+  render();
+</script>
+</body>
+</html>

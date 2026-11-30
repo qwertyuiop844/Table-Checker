@@ -59,6 +59,10 @@
     pagerInfo: null,     // 分页控件识别结果（只认不点）
     coverage: null,      // 最近一次漏采体检
     detectors: null,     // 上一屏各类探测器各出了多少块
+    // ---- 采集预览（S4）：核对之前必须先在这里确认
+    pv: null,            // 累积的预览状态（core/preview.js）
+    previewUI: null,     // 预览浮层
+    lastScanAt: 0,
   };
 
   // ------------------------------------------------------------ 小工具
@@ -153,6 +157,8 @@
     state.pageNo = 1;
     state.pageInfo = null;
     state.recordStats = null;
+    // 预览里的人工修改是针对上一轮采集的，换台账后对齐键的含义可能都变了，一并清掉
+    state.pv = GD.preview ? GD.preview.create() : null;
 
     state.ui.setLedger(name, parsed.orders.length, parsed.keyColumnName);
     state.ui.setSession({ count: 0 });
@@ -273,6 +279,201 @@
     return dst;
   }
 
+  // ------------------------------------------------------------ 采集预览（S4）
+  // 核对之前必须经过这里。它不是一个"顺带看看"的列表页，而是唯一的放行口：
+  // 采到的东西对不对，只有用户自己判断得了，工具替不了。
+  // 规则本身在 core/preview.js，这里只负责把界面动作接到规则上。
+  function ensurePv() {
+    if (!GD.preview) return null;
+    if (!state.pv) state.pv = GD.preview.create();
+    return state.pv;
+  }
+
+  function previewSessionInfo() {
+    const s = GD.preview.stats(ensurePv());
+    return {
+      count: s.active,
+      rounds: state.rounds,
+      finalized: state.finalized,
+      pages: (state.pagerInfo && state.pagerInfo.pages) || undefined,
+    };
+  }
+
+  /** 主按钮文字跟着状态走：用户点之前就知道会发生什么 */
+  function refreshPrimary() {
+    if (!state.ui || !GD.preview) return;
+    const pv = ensurePv();
+    const s = GD.preview.stats(pv);
+    if (!s.total) {
+      state.ui.setPrimary("采集本页并预览", false);
+      return;
+    }
+    if (!pv.confirmed || GD.preview.needsReconfirm(pv)) {
+      state.ui.setPrimary(`查看采集结果（${s.active} 条）`, false);
+      return;
+    }
+    state.ui.setPrimary("进入核对", false);
+  }
+
+  /** 把这一屏的告警、漏采体检、未参与比对的结构记进预览的异常清单 */
+  function recordAnomalies(page) {
+    const pv = ensurePv();
+    if (!GD.preview || !pv || !page) return;
+    const info = page.info || {};
+    for (const w of info.warnings || []) {
+      GD.preview.addAnomaly(pv, "warn", w, state.pageNo);
+    }
+    if (state.coverage && state.coverage.level !== "ok") {
+      for (const m of state.coverage.messages || []) {
+        GD.preview.addAnomaly(pv, state.coverage.level, m, state.pageNo);
+      }
+    }
+    const det = info.detectors || {};
+    const aux = Object.keys(det).filter((k) => k !== info.kind && det[k] > 0);
+    if (aux.length) {
+      const brief = aux.map((k) => `${DETECTOR_NAMES[k] || k} ${det[k]} 块`).join("、");
+      GD.preview.addAnomaly(pv, "info", `页面上另有 ${brief}，同一屏只取最主要的那个结构，这些没有参与比对`, state.pageNo);
+    }
+  }
+
+  function openPreview() {
+    if (!state.previewUI) return;
+    // 打开预览就代表"开始采集"：从这里起页面变化都要继续累积，
+    // 否则用户确认前翻页，后几页根本不会进来。
+    state.watch = true;
+    const pv = ensurePv();
+    // 还没采到东西时先采这一屏：否则用户点开看到空列表，会以为工具坏了
+    if (!GD.preview.stats(pv).total) {
+      const scanned = scanCurrentPage();
+      if (!scanned) {
+        toast("这一页没读到记录：确认页面上有数据，或先滚到表格出现的位置");
+        return;
+      }
+      recordAnomalies(scanned.page);
+    }
+    state.ui.hide();
+    state.previewUI.open();
+  }
+
+  /** 用户点「确认采集并进入核对」 */
+  function confirmPreview() {
+    const pv = ensurePv();
+    const res = GD.preview.confirm(pv);
+    if (!res.ok) {
+      state.previewUI.refresh();
+      toast(res.why || "还有问题没处理");
+      return;
+    }
+    state.finalized = true;
+    state.ui.setSession(previewSessionInfo());
+    // 关掉预览，onClose 会把面板叫回来
+    state.previewUI.close();
+    runReconcile();
+  }
+
+  /**
+   * 重新采集。
+   * 关键在"保留"两个字：人工改过的、手工补的、刻意删掉的全部留下，
+   * 只清机器采的。用户辛苦修半小时，不能因为换了个筛选条件就归零。
+   */
+  function recollectPreview() {
+    const pv = ensurePv();
+    const r = GD.preview.recollect(pv);
+
+    state.finalized = false;
+    state.result = null;
+    state.session.clear();
+    state.rounds = 0;
+    state.lastPageSig = "";
+    state.pageNo = 1;
+    state.pageInfo = null;
+    state.tableEl = null;
+    state.tableHeaders = [];
+    state.layoutMeta = [];
+    state.sysMeta = [];
+    state.sysHeaders = [];
+    state.sysKey = -1;
+    state.sysSig = "";
+    state.forcedPairs = null;
+    state.pageWarnings = [];
+    if (state.guard) state.guard.reset();
+    state.ui.setStopped(false);
+    state.ui.renderResult(null);
+    state.ui.setPage("尚未识别", "empty");
+    state.ui.setScanInfo("", "empty", "");
+    state.ui.setSession(previewSessionInfo());
+
+    state.previewUI.refresh();
+    state.previewUI.toast(`已清空 ${r.dropped} 条自动采集，保留 ${r.kept} 条人工结果`);
+    refreshPrimary();
+
+    // 重采从当前这一屏开始，用户马上能看到数据在进来
+    const scanned = scanCurrentPage();
+    if (scanned) {
+      recordAnomalies(scanned.page);
+      state.previewUI.refresh();
+    }
+  }
+
+  /** elPath 的反向解析：把 "div:2>table:0" 变成能 querySelector 的写法 */
+  function resolvePath(path) {
+    if (!path) return null;
+    try {
+      const sel = path.split(">").map((seg) => {
+        const cut = seg.lastIndexOf(":");
+        if (cut < 0) return seg;
+        const tag = seg.slice(0, cut);
+        const n = Number(seg.slice(cut + 1));
+        if (!Number.isFinite(n)) return tag;
+        return `${tag}:nth-child(${n + 1})`;
+      }).join(" > ");
+      return document.querySelector(sel);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** 临时高亮：用完必须还原，别把人家的页面改坏 */
+  function flashEl(node) {
+    if (!node || !node.style) return;
+    const prevOutline = node.style.outline;
+    const prevOffset = node.style.outlineOffset;
+    node.style.outline = "3px solid #1a5fb4";
+    node.style.outlineOffset = "-2px";
+    setTimeout(() => {
+      node.style.outline = prevOutline;
+      node.style.outlineOffset = prevOffset;
+    }, 1700);
+  }
+
+  /**
+   * 「定位到页面」：能定位就滚过去高亮，定位不到就老实说找不到。
+   * 翻过页的 DOM 早被换掉了，这时候硬说"已定位"比不定位更糟。
+   */
+  function locateRecord(rid) {
+    const rec = GD.preview.find(ensurePv(), rid);
+    if (!rec) return;
+    const o = rec.origin || {};
+    const node = resolvePath(o.path);
+    if (!node || !node.isConnected) {
+      toast(`这条来自第 ${o.page || 1} 页，当前页面上已经找不到它了（翻过页或页面已刷新）`);
+      return;
+    }
+    let target = node;
+    if (node.tagName === "TABLE" && o.row) {
+      const body = node.tBodies && node.tBodies[0];
+      const rows = body ? Array.from(body.rows) : Array.from(node.rows || []);
+      target = rows[o.row - 1] || node;
+    }
+    try {
+      target.scrollIntoView({ block: "center", behavior: "smooth" });
+    } catch (_) {
+      target.scrollIntoView();
+    }
+    flashEl(target);
+    toast("已定位，蓝色框就是这条记录");
+  }
+
   // ------------------------------------------------------------ 统一记录（UDR）
   // 把表格元素压成一条简短路径。它不要求唯一到像素级，
   // 只要"同一张表在重绘后仍然得到同一串"就够用——身份判定靠它。
@@ -317,15 +518,32 @@
 
     const headers = state.layoutMeta.map((c) => c.name);
     const roles = state.layoutMeta.map((c) => c.role || "");
+
+    /**
+     * 识别置信度：探测器自己报的把握（表格 1.0、卡片 0.6~0.8、键值区约 0.7），
+     * 再按"这一条本身读得全不全"往下调。它只用来在预览里提醒用户哪几条要人看一眼，
+     * 不参与核对判定——把识别把握混进差异置信度，会让正常差异全掉进「疑似」区。
+     */
+    const baseConf = page.info && typeof page.info.conf === "number" ? page.info.conf : 1;
+    const confOf = (o) => {
+      let c = baseConf;
+      if (!String((o && o.orderId) || "").trim()) c = Math.min(c, 0.4);
+      const cells = (o && o.cells) || [];
+      const filled = cells.filter((x) => String(x == null ? "" : x).trim()).length;
+      if (cells.length && filled / cells.length < 0.5) c = Math.min(c, 0.6);
+      return Math.round(c * 100) / 100;
+    };
+
     const records = GD.record.fromOrders(alignedOrders, {
       headers,
       roles,
       keyCols: state.sysKey,
+      conf: confOf,
       origin: {
         detector: (page.info && page.info.kind) || "table",
         source: "system",
         path,
-        region: "主表",
+        region: (page.info && page.info.region) || "主表",
         page: state.pageNo,
         scan: state.rounds + 1,
         url: (global.location && global.location.href) || "",
@@ -344,6 +562,21 @@
       boundary: boundary.reasons,
       bad: records.filter((r) => GD.record.validate(r).length > 0).length,
     };
+
+    // 并入预览的累积结果。人工改过的记录不会被覆盖（规则在 core/preview.js 里）。
+    try {
+      const pv = ensurePv();
+      if (pv) {
+        state.recordStats.merge = GD.preview.upsert(pv, records, {
+          page: state.pageNo,
+          url: (global.location && global.location.href) || "",
+          detector: (page.info && page.info.kind) || "table",
+          region: (page.info && page.info.region) || "主表",
+        });
+      }
+    } catch (e) {
+      if (global.console && console.warn) console.warn("[采集预览] 合并本屏失败：", e);
+    }
     return state.recordStats;
   }
 
@@ -421,14 +654,12 @@
     }
     state.ui.setPage(pageText, "");
 
-    state.ui.setSession({
-      count: state.session.size,
-      rounds: state.rounds,
-      finalized: state.finalized,
-      pages: pg && pg.pages,
-    });
+    state.ui.setSession(previewSessionInfo());
 
     updateScanInfo(page);
+    // 异常要等 updateScanInfo 算完漏采体检才有内容
+    recordAnomalies(page);
+    refreshPrimary();
 
     return { page, pageMeta, alignedOrders, added, updated: merged.updated, sameAsLast };
   }
@@ -489,7 +720,7 @@
           parsed: (page.orders || []).length,
           expected: info.expected || 0,
           pagination: state.pagerInfo || page.pagination,
-          collected: state.session ? state.session.size : 0,
+          collected: GD.preview ? GD.preview.stats(ensurePv()).active : 0,
           pagesScanned: state.pageNo,
           dupCount: state.recordStats ? state.recordStats.dup : 0,
         });
@@ -584,11 +815,11 @@
     if (recompute) recomputeWithPairs();
   }
 
-  /** 用已有的会话数据重算一次，不重新扫页 —— 改列不该让用户再翻一遍 */
+  /** 用已有数据重算一次，不重新扫页 —— 改列不该让用户再翻一遍 */
   function recomputeWithPairs() {
     if (!state.result || !state.ledger) return;
     const info = state.pairsInfo;
-    const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
+    const result = GD.reconcile.reconcile(GD.preview.toOrders(ensurePv()), state.ledger.orders, {
       ledgerPath: state.ledger.name,
       ledgerSheet: state.ledger.sheet,
       deferMissingInSystem: !state.finalized,
@@ -625,6 +856,12 @@
   }
 
   // ------------------------------------------------------------ 核对
+  /**
+   * 核对入口。S4 起它只剩一件事：检查预览确认过没有。
+   *
+   * 为什么把闸设在这里而不是按钮上：按钮文案会变、别的路径（自动识别、
+   * 改列重算）也可能进来，闸设在唯一的入口才拦得干净。
+   */
   function runCheck(opts) {
     const o = opts || {};
     if (state.busy) return;
@@ -632,24 +869,46 @@
       toast("请先选择你的台账 Excel");
       return;
     }
+    const pv = ensurePv();
+    if (!pv || !pv.confirmed || GD.preview.needsReconfirm(pv)) {
+      if (o.silent) return;
+      openPreview();
+      if (GD.preview.stats(pv).total) toast("请先在采集预览里确认采到的数据");
+      return;
+    }
+    runReconcile(o);
+  }
+
+  /**
+   * 用预览里确认过的记录去核对。
+   *
+   * 数据源从 state.session 换成预览记录：用户删掉的行不该再参与比对，
+   * 手工补的行必须参与，改过的值必须是改后的值。session 仍保留，
+   * 只用来显示"翻了几次"，不再作为核对依据。
+   */
+  function runReconcile(opts) {
+    const o = opts || {};
+    if (state.busy) return;
+    if (!state.ledger) {
+      toast("请先选择你的台账 Excel");
+      return;
+    }
+    const pv = ensurePv();
+    const orders = GD.preview.toOrders(pv);
+    if (!orders.length) {
+      toast("预览里没有可核对的记录");
+      return;
+    }
 
     state.busy = true;
     state.ui.setBusy(true);
 
     try {
-      const scanned = o.scanned || scanCurrentPage();
-      if (!scanned) {
-        state.busy = false;
-        state.ui.setBusy(false);
-        return;
-      }
-      const page = scanned.page;
-
       state.watch = true; // 用过一次之后开始盯页面变化
-
-      // 表头/告警已由 scanCurrentPage() 按累积布局维护好，这里只负责配对和核对。
-      const pairsInfo = buildPairs(page.info) || state.pairsInfo;
-      const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
+      // 列配对用累积布局重算一次，保证"面板显示比哪几列"和"实际比哪几列"是同一份
+      refreshPairs();
+      const pairsInfo = state.pairsInfo;
+      const result = GD.reconcile.reconcile(orders, state.ledger.orders, {
         ledgerPath: state.ledger.name,
         ledgerSheet: state.ledger.sheet,
         deferMissingInSystem: !state.finalized,
@@ -659,12 +918,14 @@
         ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
       });
 
-      // 把扫描阶段的提示（列没认全等）并进去
-      for (const w of page.info.warnings || []) {
-        if (!result.warnings.includes(w)) result.warnings.push(w);
+      // 采集阶段的问题（漏采、有结构没参与比对）要跟着结论一起交出去，
+      // 否则报告上写着"全部对得上"，其实是只采了一半。
+      for (const a of pv.anomalies || []) {
+        if (a.level === "info") continue;
+        if (!result.warnings.includes(a.text)) result.warnings.push(a.text);
       }
 
-        state.result = result;
+      state.result = result;
       state.ui.renderResult(result, { finalized: state.finalized });
       if (o.toast !== false) {
         toast(`核对完成，发现 ${result.diffs.length} 处差异`);
@@ -675,39 +936,21 @@
     } finally {
       state.busy = false;
       state.ui.setBusy(false);
+      refreshPrimary();
     }
   }
 
-  /** 用户点「都翻完了」：用累积全集重算，这次才真正判忘删 */
+  /** 用户点「都翻完了」：先去预览确认，确认之后才出最终结论 */
   function finalizeSession() {
     if (!state.ledger) {
       toast("请先选择台账");
       return;
     }
-    if (state.session.size === 0) {
-      toast("还没识别到任何工单");
+    if (!GD.preview.stats(ensurePv()).active) {
+      toast("还没识别到任何记录");
       return;
     }
-    state.finalized = true;
-    state.ui.setSession({
-      count: state.session.size,
-      rounds: state.rounds,
-      finalized: true,
-    });
-
-    const pairsInfo = state.pairsInfo;
-    const result = GD.reconcile.reconcile(Array.from(state.session.values()), state.ledger.orders, {
-      ledgerPath: state.ledger.name,
-      ledgerSheet: state.ledger.sheet,
-      deferMissingInSystem: false,
-      columnPairs: pairsInfo ? pairsInfo.pairs : undefined,
-      columnInfo: pairsInfo ? { sysOnly: pairsInfo.sysOnly, ledOnly: pairsInfo.ledOnly } : undefined,
-      systemHeaders: state.sysHeaders || [],
-      ledgerHeaders: (state.ledger.columnMeta || []).map((c) => ({ ci: c.ci, name: c.name })),
-    });
-    state.result = result;
-    state.ui.renderResult(result, { finalized: true });
-    toast(result.diffs.length ? `共 ${result.diffs.length} 处差异` : "全部对得上");
+    openPreview();
   }
 
   /** 清空本轮识别记录，但保留已选台账；换筛选、换表或翻错页时用 */
@@ -731,6 +974,9 @@
     state.pageNo = 1;
     state.pageInfo = null;
     state.recordStats = null;
+    // 这里的「清空」是彻底重来：预览里的记录、人工改的、手工补的一起清掉。
+    // 想保留人工结果只清机器采集，用预览里的「返回重新采集」——两个动作后果不同，别混。
+    state.pv = GD.preview ? GD.preview.create() : null;
 
     if (state.ui) {
       state.ui.setSession({ count: 0 });
@@ -744,6 +990,7 @@
       state.ui.setStopped(false);
       state.coverage = null;
       state.pagerInfo = null;
+      state.ui.setPrimary("采集本页并预览", false);
     }
     // 重新探一眼当前表，让「比对」行尽早显示准备比哪些列。
     try {
@@ -756,6 +1003,28 @@
   }
 
   // ------------------------------------------------------------ 页面监听
+  /**
+   * 自动识别到新内容之后做什么。
+   *
+   * S4 起不再当场核对：核对必须等用户在预览里确认过。
+   * 之前确认过的结论因为来了新数据已经不完整，就地作废——留着它，
+   * 用户会拿着一个"少看了几页"的结论去改台账。
+   */
+  function afterCollect(scanned) {
+    if (!scanned) return;
+    const pv = ensurePv();
+    if (pv && GD.preview.needsReconfirm(pv)) {
+      if (state.result) {
+        state.result = null;
+        state.ui.renderResult(null);
+        toast("采到新内容，刚才的确认已失效，需要重新确认");
+      }
+      state.finalized = false;
+    }
+    refreshPrimary();
+    if (state.previewUI && state.previewUI.isOpen()) state.previewUI.refresh();
+  }
+
   function ensureGuard() {
     if (!state.guard && GD.stability) state.guard = GD.stability.create();
     return state.guard;
@@ -763,8 +1032,7 @@
 
   /** 停止自动识别：页面再变也不再重扫，直到用户手动点「重新识别」 */
   function stopWatching(reason) {
-    const g = ensureGuard();
-    if (g) g.stop(reason || "已停止自动识别");
+    const g = ensureGuard();    if (g) g.stop(reason || "已停止自动识别");
     if (state.ui) state.ui.setStopped(true);
   }
 
@@ -791,7 +1059,9 @@
       }
 
       const fire = () => {
-        if (!state.watch || !state.ledger) return;
+        // 采集本身不需要台账：先让用户把页面采完、看预览，核对时再要求选台账。
+        // 反过来要求"必须先选台账才肯采集"，会让只想看看工具读到什么的人卡在第一步。
+        if (!state.watch) return;
         // 正在核对时页面又变了：稍后再试，不能把这次变化永久吞掉。
         if (state.busy) {
           scheduleAutoCheck();
@@ -807,7 +1077,7 @@
         if (guard) guard.countPage(state.pageNo);
         // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
         if (scanned.sameAsLast && scanned.added === 0) return;
-        runCheck({ toast: false, scanned });
+        afterCollect(scanned);
       };
 
       if (guard) {
@@ -877,7 +1147,24 @@
           stopWatching("已停止自动识别，点「重新识别」可继续");
           toast("已停止自动识别");
         },
-        onRun: () => runCheck(),
+        // 主按钮：没采过就采一屏并开预览；采过没确认就开预览；确认过才核对
+        onRun: () => {
+          const pv = ensurePv();
+          const s = GD.preview.stats(pv);
+          if (!s.total) {
+            openPreview();
+            return;
+          }
+          if (!pv.confirmed || GD.preview.needsReconfirm(pv)) {
+            openPreview();
+            return;
+          }
+          if (state.result) {
+            state.ui.renderResult(state.result, { finalized: state.finalized });
+            return;
+          }
+          runReconcile();
+        },
         onFinalize: finalizeSession,
         onExport: exportReport,
         onClose: () => {},
@@ -893,15 +1180,61 @@
           toast("已恢复自动配对");
         },
       });
+      // 预览浮层。所有编辑/删除/补录先落到 core/preview 的规则上，界面只负责重画——
+      // "改了会不会被重扫覆盖"这种判断不能写在界面里。
+      if (GD.previewUI && GD.preview) {
+        state.previewUI = GD.previewUI.create({
+          getState: () => ensurePv(),
+          onEdit: (rid, ci, v) => {
+            const res = GD.preview.editField(ensurePv(), rid, ci, v);
+            if (res.ok) {
+              state.ui.setSession(previewSessionInfo());
+              refreshPrimary();
+            }
+            return res;
+          },
+          onDelete: (rid) => {
+            GD.preview.deleteRecord(ensurePv(), rid);
+            state.ui.setSession(previewSessionInfo());
+            refreshPrimary();
+            state.previewUI.refresh();
+          },
+          onRestore: (rid) => {
+            GD.preview.restoreRecord(ensurePv(), rid);
+            state.ui.setSession(previewSessionInfo());
+            refreshPrimary();
+            state.previewUI.refresh();
+          },
+          onAdd: (data) => {
+            const res = GD.preview.addManual(ensurePv(), data);
+            if (res.ok) {
+              state.ui.setSession(previewSessionInfo());
+              refreshPrimary();
+            }
+            return res;
+          },
+          onLocate: locateRecord,
+          onConfirm: confirmPreview,
+          onRecollect: recollectPreview,
+          // 关掉预览（不管是确认、重采还是点 ×）之后把面板还回来，
+          // 否则用户关掉浮层就找不到入口了。
+          onClose: () => {
+            state.ui.show();
+            refreshPrimary();
+          },
+        });
+      }
+
       restorePositions();
       restoreLedger().then(() => {
         // 先探一眼页面，让用户知道工具确实读到了东西
         const page = GD.scan.readPage();
         if (page.ok) {
-          state.ui.setPage(`本页 ${page.orders.length} 条（点「识别并核对」开始）`, "");
+          state.ui.setPage(`本页 ${page.orders.length} 条（点「采集本页并预览」开始）`, "");
         } else {
           state.ui.setPage(page.info.warnings[0] || "这一页没找到工单表格", "empty");
         }
+        state.ui.setPrimary("采集本页并预览", false);
         startWatching();
       });
     }
@@ -922,8 +1255,14 @@
     toggle,
     _state: state,
     _runCheck: runCheck,
+    _reconcile: runReconcile,
     _scan: scanCurrentPage,
     _finalize: finalizeSession,
     _reset: resetCollected,
+    _pv: ensurePv,
+    _openPreview: openPreview,
+    _confirmPreview: confirmPreview,
+    _recollect: recollectPreview,
+    _locate: locateRecord,
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

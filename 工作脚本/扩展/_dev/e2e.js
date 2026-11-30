@@ -75,6 +75,17 @@ async function main() {
     throw new Error("等待超时：" + label);
   };
 
+  // S4 起核对前必须先确认采集结果，"识别并核对"一条龙没有了；
+  // 这个脚本原来的断言都还能用，只是中间多了开预览、点确认这一步。
+  const previewOpen = `!!(document.querySelector('.pv-host') && document.querySelector('.pv-host').shadowRoot.querySelector('.box.open'))`;
+  const confirmPreview = async () => {
+    await waitFor(previewOpen, 8000, "预览打开");
+    await sleep(250);
+    await evalJS(`document.querySelector('.pv-host').shadowRoot.querySelector('.ft .go').click()`);
+    await waitFor(`!${previewOpen}`, 8000, "预览关闭");
+    await sleep(900);
+  };
+
   // ---------- 1. 面板自动出现 ----------
   await waitFor(`!!document.querySelector('.host') && !!document.querySelector('.host').shadowRoot.querySelector('.panel.open')`, 8000, "面板出现");
   log("面板已出现；" + (await evalJS(text(".row:nth-child(2) .v"))));
@@ -92,6 +103,7 @@ async function main() {
 
   // ---------- 3. 第 1 页识别 + 核对 ----------
   await evalJS(`${ui(".primary")}.click()`);
+  await confirmPreview();
   await waitFor(`!${ui(".primary")}.disabled`, 10000, "核对完成");
   await sleep(300);
 
@@ -116,6 +128,9 @@ async function main() {
   await evalJS(`document.getElementById('next').click()`);
   await waitFor(`${text(".row:nth-child(2) .v")}.includes('第2/2页') || ${text(".row:nth-child(2) .v")}.includes('新增')`, 8000, "第 2 页识别");
   await sleep(1200);
+  // 采集到新内容后上一次确认失效，再走一遍预览才会出第 2 页的结论
+  await evalJS(`${ui(".primary")}.click()`);
+  await confirmPreview();
   const p2 = await snapshot();
   log(`第 2 页：${p2.page}`);
   log(`  计数：${p2.chips || "（无）"}  ← 此时还没判「忘删」`);
@@ -123,7 +138,7 @@ async function main() {
 
   // ---------- 5. 都翻完了 ----------
   await evalJS(`document.querySelector('.host').shadowRoot.querySelector('.session .mini-btn').click()`);
-  await sleep(500);
+  await confirmPreview();
   const p3 = await snapshot();
   log(`翻完：${p3.chips || "（无）"}`);
   log(`  结论：${p3.sum}`);

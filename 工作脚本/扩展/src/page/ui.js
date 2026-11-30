@@ -266,9 +266,9 @@
       <span class="big">○</span>
       还没有核对结果<br>
       ① 选择你的台账 Excel<br>
-      ② 点「识别并核对」<br>
+      ② 点「采集本页并预览」，在预览里核对采到的数据<br>
       ③ 系统有下一页就翻页，工具会自动接着记<br>
-      ④ 翻完点「都翻完了」出最终结论
+      ④ 翻完点「翻完了，去确认」，确认后才出结论
     </div>`;
 
   const KIND_CLASS = {
@@ -319,7 +319,7 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.7.0"), btnMin, btnClose);
+    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.8.0"), btnMin, btnClose);
 
     const body = el("div", "body");
 
@@ -367,11 +367,11 @@
     // 会话条
     const session = el("div", "session");
     const lblSession = el("div", "txt", "");
-    const btnFinalize = el("button", "mini-btn", "都翻完了");
+    const btnFinalize = el("button", "mini-btn", "翻完了，去确认");
     session.append(lblSession, btnFinalize);
 
     // 主按钮
-    const btnRun = el("button", "primary", "识别并核对");
+    const btnRun = el("button", "primary", "采集本页并预览");
 
     // 结果区
     const results = el("div", "results");
@@ -648,7 +648,7 @@
       pairTitle.textContent = `自己指定比哪些列（${pairData.pairs.length}）`;
       pairNote.textContent = pairData.sysCols.length
         ? "左边是页面列，右边是台账列，改完立刻重算（不用重新识别）。用来对齐的那一列不在这里。"
-        : "先点「识别并核对」，读到页面上的列之后再来调。";
+        : "先在预览里确认采集结果，读到页面上的列之后再来调。";
     }
 
     btnMap.addEventListener("click", () => {
@@ -776,9 +776,19 @@
         pairBox.classList.remove("open");
       },
 
+      /**
+       * 主按钮文案。S4 起按钮有三种含义（采集/看结果/进入核对），
+       * 由 main.js 按状态决定，这里只负责显示——别在别处硬写死文案。
+       */
+      setPrimary(text, disabled) {
+        if (text) btnRun.textContent = text;
+        if (typeof disabled === "boolean") btnRun.disabled = disabled;
+      },
+
       setBusy(busy) {
         btnRun.disabled = busy;
-        btnRun.textContent = busy ? "识别中…" : "识别并核对";
+        // 忙碌时改文案，闲下来交给 setPrimary 恢复，避免两处各写一份文案
+        if (busy) btnRun.textContent = "识别中…";
         ball.classList.toggle("busy", busy);
       },
 
