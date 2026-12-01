@@ -96,13 +96,16 @@
   /** 把一条记录从“当前页列位”搬到“累积列位” */
   function alignOrder(order, pageMeta, pageMap, width) {
     const cells = new Array(Math.max(0, width || 0)).fill("");
+    const observed = new Array(Math.max(0, width || 0)).fill(false);
     const src = order.cells || [];
+    const srcObserved = Array.isArray(order.observed) ? order.observed : null;
     for (let pci = 0; pci < (pageMeta || []).length; pci++) {
       const target = pageMap[pci];
       if (!Number.isInteger(target) || target < 0) continue;
       cells[target] = text(src[pci]);
+      observed[target] = srcObserved ? srcObserved[pci] !== false : pci < src.length;
     }
-    return Object.assign({}, order, { cells });
+    return Object.assign({}, order, { cells, observed });
   }
 
   function mergeCells(oldCells, newCells) {
@@ -115,9 +118,24 @@
     return out;
   }
 
+  function mergeObserved(oldObserved, newObserved, width) {
+    const out = new Array(Math.max(width || 0, (oldObserved || []).length, (newObserved || []).length))
+      .fill(false);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = Boolean((newObserved || [])[i] || (oldObserved || [])[i]);
+    }
+    return out;
+  }
+
   function mergeRecord(oldOrder, newOrder) {
+    const cells = mergeCells(oldOrder && oldOrder.cells, newOrder && newOrder.cells);
     return Object.assign({}, oldOrder, newOrder, {
-      cells: mergeCells(oldOrder && oldOrder.cells, newOrder && newOrder.cells),
+      cells,
+      observed: mergeObserved(
+        oldOrder && oldOrder.observed,
+        newOrder && newOrder.observed,
+        cells.length
+      ),
       rowIndex: newOrder.rowIndex || (oldOrder && oldOrder.rowIndex) || 0,
     });
   }
@@ -242,6 +260,8 @@
     baseKey,
     fingerprint,
     compatible,
+    mergeCells,
+    mergeObserved,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = GD.session;

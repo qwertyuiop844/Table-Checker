@@ -1245,7 +1245,7 @@
 
   /** 保存/套用映射用的指纹：台账列名 + 页面列名，两边都对上才算"同一张表" */
   function mappingKey(model) {
-    return `v1::${GD.mapping.ledgerSig(model)}::${GD.mapping.sysSig(state.sysMeta)}`;
+    return `v${GD.mapping.VERSION}::${GD.mapping.ledgerSig(model)}::${GD.mapping.sysSig(state.sysMeta)}`;
   }
 
   function buildPairs(pageInfo, opts) {
@@ -1289,6 +1289,9 @@
     const v = GD.mapping.validate(m, model);
 
     updateCompareLine(m, v);
+    const orphans = GD.mapping.orphanColumns(m, model).map((c) =>
+      Object.assign({}, c, { rule: GD.mapping.ruleFor(m, c.name, "ledger") })
+    );
     state.ui.setPairEditor({
       sysCols: state.sysMeta.filter((c) => c.name).map((c) => ({ ci: c.ci, name: c.name })),
       ledCols: model.columns
@@ -1304,6 +1307,7 @@
       sheets: state.allSheets,
       sheet: state.ledger.sheet,
       errors: v.errors,
+      orphans,
     });
     if (recompute) recomputeWithPairs();
   }
@@ -1312,6 +1316,74 @@
   function recomputeWithPairs() {
     if (!state.result || !state.ledger) return;
     runEngine({ quiet: true });
+  }
+
+  async function explainColumnRule(name, note) {
+    if (!state.ledger || !state.mapping) return { ok: false, error: "还没有可用的字段映射" };
+    const model = state.ledger.model;
+    const target = (model.columns || []).find((c) => c.name === name);
+    if (!target) return { ok: false, error: "台账里找不到这一列" };
+    if (!GD.vision || !GD.vision.planRule) return { ok: false, error: "规则建议模块未加载" };
+    const ctx = {
+      target: name,
+      userNote: String(note || "").slice(0, 1000),
+      targetDetails: {
+        name,
+        type: target.type,
+        samples: (target.samples || []).slice(0, 5),
+        formulaSamples: (target.formulaSamples || []).slice(0, 3),
+        commentSamples: (target.commentSamples || []).slice(0, 3),
+        formulaCount: target.formulaCount || 0,
+        commentCount: target.commentCount || 0,
+      },
+      pageColumns: (state.sysMeta || []).map((c) => ({
+        name: c.name,
+        type: c.type,
+        samples: (c.samples || []).slice(0, 3),
+      })),
+      ledgerColumns: (model.columns || [])
+        .filter((c) => c && c.name)
+        .map((c) => ({
+          name: c.name,
+          type: c.type,
+          samples: (c.samples || []).slice(0, 3),
+          formulaSamples: (c.formulaSamples || []).slice(0, 2),
+        })),
+    };
+    const res = await GD.vision.planRule(ctx);
+    if (!res || !res.ok) return res || { ok: false, error: "没有返回规则" };
+    res.rule.target = name;
+    res.rule.side = "ledger";
+    if (note) res.rule.userNote = String(note).slice(0, 1000);
+    const check = GD.formula.validateRule(res.rule, model);
+    if (!check.ok) {
+      return { ok: false, error: check.errors.join("；"), rule: res.rule };
+    }
+    return res;
+  }
+
+  function acceptColumnRule(rule) {
+    if (!state.mapping || !state.ledger || !rule || !rule.target) return;
+    const check = GD.formula.validateRule(rule, state.ledger.model);
+    if (!check.ok) {
+      toast("规则没有启用：" + check.errors.join("；"));
+      return;
+    }
+    GD.mapping.setRule(state.mapping, rule);
+    refreshPairs(true);
+    toast(
+      `已启用「${rule.target}」的` +
+        (rule.action === "derived" ? "派生公式" :
+          rule.action === "ignore" ? "忽略规则" : "人工处理规则")
+    );
+  }
+
+  function removeColumnRule(name) {
+    if (!state.mapping) return;
+    const n = GD.mapping.removeRule(state.mapping, name, "ledger");
+    if (!n) return;
+    refreshPairs(true);
+    toast(`已删除「${name}」的规则`);
   }
 
   function updateCompareLine(m, v) {
@@ -1336,7 +1408,8 @@
     const title = m.fields
       .map((f) => {
         const tail = f.isKey ? "（匹配键）" : f.enabled ? "" : "（不核对）";
-        return `${f.sysName} → ${f.ledName || "（未映射）"}${tail}`;
+        const hint = !f.isKey && !f.enabled && f.suggested ? "（弱匹配建议，需手动启用）" : tail;
+        return `${f.sysName} → ${f.ledName || "（未映射）"}${hint}`;
       })
       .join("\n");
     const keyText = keys.length ? keys.map((f) => f.ledName).join(" + ") : "未指定";
@@ -1884,6 +1957,9 @@
           refreshPairs(true);
           toast("已恢复自动映射");
         },
+        onRuleExplain: explainColumnRule,
+        onRuleAccept: acceptColumnRule,
+        onRuleRemove: removeColumnRule,
         onSheetChange: switchSheet,
         onMappingSave: persistMapping,
       });

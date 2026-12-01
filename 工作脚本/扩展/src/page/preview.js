@@ -700,14 +700,17 @@
       const idx = (rec.fields || []).findIndex((f) => f.k === name);
       const td = el("td");
       if (idx < 0) {
-        td.appendChild(el("span", "val empty", "—"));
+        td.appendChild(el("span", "val empty", "未识别"));
         return td;
       }
       const f = rec.fields[idx];
       const v = String(f.v || "");
-      const span = el("span", "val" + (v ? "" : " empty") + (f.role === "key" ? " key" : "") + (f.edited ? " edited" : ""));
-      span.textContent = v || "—";
-      span.title = f.edited && f.raw !== f.v ? `原识别值：${f.raw || "（空）"}` : v;
+      const unseen = f.observed === false;
+      const span = el("span", "val" + ((v && !unseen) ? "" : " empty") + (f.role === "key" ? " key" : "") + (f.edited ? " edited" : ""));
+      span.textContent = unseen ? "未识别" : (v || "—");
+      span.title = unseen
+        ? "这一格没有可靠读取，核对时不会当作空值判错"
+        : (f.edited && f.raw !== f.v ? `原识别值：${f.raw || "（空）"}` : v);
       td.appendChild(span);
       return td;
     }

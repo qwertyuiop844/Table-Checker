@@ -19,12 +19,22 @@
 
   const GD = (global.__GD = global.__GD || {});
 
-  const VERSION = 1;
+  const VERSION = 2;
 
   const norm = (s) => GD.columns.normHeader(String(s == null ? "" : s));
+  const AUTO_ENABLE_HOWS = new Set([
+    "同义列名",
+    "表头相同",
+    "同一期间",
+    "匹配键",
+  ]);
+
+  function canAutoEnable(how) {
+    return AUTO_ENABLE_HOWS.has(String(how || ""));
+  }
 
   function empty() {
-    return { version: VERSION, fields: [], sheet: "", ledSig: "", sysSig: "", savedAt: 0 };
+    return { version: VERSION, fields: [], rules: [], sheet: "", ledSig: "", sysSig: "", savedAt: 0 };
   }
 
   /**
@@ -38,6 +48,7 @@
     const m = empty();
     m.sheet = ledModel.name;
     m.ledSig = ledgerSig(ledModel);
+    m.rules = [];
 
     const ledAll = ledModel.columns || [];
     const sysList = (sysCols || []).filter((c) => c && c.name);
@@ -83,6 +94,7 @@
       f.ledName = led.name;
       f.ledType = led.type;
       f.how = f.how || "匹配键";
+      f.suggested = false;
       usedLed.add(led.ci);
       return true;
     };
@@ -92,6 +104,7 @@
       const p = autoBySys.get(s.ci);
       const led = p ? ledByCi.get(p.ledCi) : null;
       if (led) usedLed.add(led.ci);
+      const autoEnabled = Boolean(led && canAutoEnable(p.how));
       m.fields.push({
         sysCi: s.ci,
         sysName: s.name,
@@ -102,7 +115,8 @@
         role: p ? p.role : null,
         how: p ? p.how : "",
         isKey: false,
-        enabled: Boolean(led),
+        enabled: autoEnabled,
+        suggested: Boolean(led) && !autoEnabled,
       });
     }
 
@@ -159,6 +173,7 @@
     if (f.isKey) return m;          // 键永远是配对依据，不参与内容比对
     if (enabled && f.ledCi == null) return m; // 没对上台账列的，勾了也没意义
     f.enabled = Boolean(enabled);
+    if (enabled) f.suggested = false;
     return m;
   }
 
@@ -184,6 +199,7 @@
         }
       }
       f.enabled = !f.isKey;
+      f.suggested = false;
     } else {
       f.enabled = false;
     }
@@ -202,6 +218,57 @@
 
   function keyFields(m) {
     return (m.fields || []).filter((f) => f.isKey && f.ledCi != null);
+  }
+
+  function ruleFor(m, target, side) {
+    const s = String(side || "ledger");
+    const key = norm(target);
+    return (m && m.rules || []).find(
+      (r) => r && (r.side || "ledger") === s && norm(r.target) === key
+    ) || null;
+  }
+
+  function setRule(m, rule) {
+    if (!m || !rule || !rule.target) return null;
+    if (!Array.isArray(m.rules)) m.rules = [];
+    const next = Object.assign({ side: "ledger", enabled: true, source: "user" }, rule);
+    const i = m.rules.findIndex(
+      (r) => r && (r.side || "ledger") === (next.side || "ledger") &&
+        norm(r.target) === norm(next.target)
+    );
+    if (i >= 0) m.rules[i] = next;
+    else m.rules.push(next);
+    return next;
+  }
+
+  function removeRule(m, target, side) {
+    const s = String(side || "ledger");
+    const before = (m && m.rules || []).length;
+    m.rules = (m && m.rules || []).filter(
+      (r) => !(r && (r.side || "ledger") === s && norm(r.target) === norm(target))
+    );
+    return before - m.rules.length;
+  }
+
+  function orphanColumns(m, ledModel) {
+    const used = new Set(
+      (m && m.rules || [])
+        .filter((r) => r && (r.side || "ledger") === "ledger" && r.enabled !== false)
+        .map((r) => norm(r.target))
+    );
+    for (const f of (m && m.fields || [])) {
+      if (f.ledCi != null) used.add(norm(f.ledName));
+    }
+    return ((ledModel && ledModel.columns) || [])
+      .filter((c) => c && c.name && c.type !== "empty" && c.kind === "business" && !used.has(norm(c.name)))
+      .map((c) => ({
+        name: c.name,
+        type: c.type,
+        samples: (c.samples || []).slice(0, 5),
+        formulaCount: Number(c.formulaCount) || 0,
+        formulaSamples: (c.formulaSamples || []).slice(0, 3),
+        commentCount: Number(c.commentCount) || 0,
+      }));
   }
 
   /** 参与内容比对的字段（键不参与：比它等于比配对本身） */
@@ -257,6 +324,21 @@
     if (!cmp.length) {
       warnings.push("没有勾选任何要核对的字段，只能判断「哪条有、哪条没有」，没法比内容");
     }
+    const suggested = (m.fields || []).filter((f) => f.suggested && f.ledCi != null && !f.enabled);
+    if (suggested.length) {
+      warnings.push(
+        `${suggested.length} 列只是弱匹配建议，默认没有参与核对：` +
+          suggested.slice(0, 5).map((f) => `${f.sysName}↔${f.ledName}`).join("、")
+      );
+    }
+    const orphans = orphanColumns(m, ledModel);
+    if (orphans.length) {
+      warnings.push(
+        `台账里有 ${orphans.length} 列没有页面对应项：` +
+          orphans.slice(0, 6).map((c) => c.name).join("、") +
+          "。请确认是备注、派生列还是需要人工处理"
+      );
+    }
 
     // 台账里这一列有重复：不代表错了，但匹配会进入"重复记录"分支
     for (const k of keys) {
@@ -300,6 +382,7 @@
         isKey: Boolean(f.isKey),
         how: f.how || "",
       })),
+      rules: (m.rules || []).map((r) => Object.assign({}, r)),
     };
   }
 
@@ -326,6 +409,11 @@
     m.sheet = ledModel.name;
     m.ledSig = ledgerSig(ledModel);
     m.sysSig = sysSig(sysList);
+    m.rules = (saved.rules || []).filter(
+      (r) => r && r.target &&
+        (!r.action || r.action === "ignore" || r.action === "manual" || r.action === "derived") &&
+        (ledModel.columns || []).some((c) => c && norm(c.name) === norm(r.target))
+    ).map((r) => Object.assign({ source: "saved" }, r));
 
     let matched = 0;
     for (const s of sysList) {
@@ -385,6 +473,11 @@
     ledgerSig,
     sysSig,
     findField,
+    canAutoEnable,
+    ruleFor,
+    setRule,
+    removeRule,
+    orphanColumns,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = GD.mapping;

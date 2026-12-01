@@ -781,6 +781,8 @@
         // 整行原样留着：通用比对不认字段名，只认"这一列的值"。
         // cells 的下标与表头一一对应，配合 columns.pairColumns 就能比任意列。
         cells: (row || []).map((c) => String(c == null ? "" : c).trim()),
+        // 单元格只要物理存在于这一行，就算"看过"；空字符串是真实空值。
+        observed: (row || []).map(() => true),
         raw: {
           order_id: rawId,
           phone: pick("phone"),

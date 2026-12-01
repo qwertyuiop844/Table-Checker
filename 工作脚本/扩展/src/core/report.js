@@ -344,6 +344,8 @@
     sum.push(["　忘删（该删除）", `${s.extraInLedger} 条`]);
     sum.push(["　重复记录", `${s.duplicate} 条`]);
     sum.push(["　无法匹配（需人工判断）", `${s.unmatched} 条`]);
+    if (s.unread) sum.push(["　识别不完整（需重采或补值）", `${s.unread} 格`]);
+    if (s.derivedError) sum.push(["　派生公式不符", `${s.derivedError} 行`]);
     sum.push(["　需要人工复核", `${s.needReview} 条`]);
     if (s.formatOnly) {
       sum.push(["　只是写法不同（数值一致）", `${s.formatOnly} 处，已按一致处理`]);
@@ -482,6 +484,41 @@
       sheets.push({ name: "无法匹配", rows, widths: [18, 12, 10, 62, 52] });
     }
 
+    // ---------------- 识别不完整 ----------------
+    const unreadDiffs = result.diffs.filter((d) => d.type === "unread");
+    if (unreadDiffs.length) {
+      const rows = [["编号", "字段", "网页值", "台账值", "说明", "处理建议"]];
+      for (const d of unreadDiffs) {
+        rows.push([
+          d.orderId || "",
+          (d.field && (d.field.ledName || d.field.name)) || "",
+          d.systemValue || "",
+          d.ledgerValue || "",
+          d.message || "",
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "识别不完整", rows, widths: [18, 18, 24, 24, 55, 50] });
+    }
+
+    const derivedDiffs = result.diffs.filter((d) => d.type === "derived_error");
+    if (derivedDiffs.length) {
+      const rows = [["编号", "派生列", "台账保存值", "公式计算值", "公式", "台账位置", "处理建议"]];
+      for (const d of derivedDiffs) {
+        const w = where(d);
+        rows.push([
+          d.orderId || "",
+          (d.field && d.field.name) || "",
+          d.ledgerValue || "",
+          d.computedValue || "",
+          (d.derivedRule && d.derivedRule.expression) || d.ruleNote || "",
+          w.led,
+          d.suggestion || "",
+        ]);
+      }
+      sheets.push({ name: "公式校验", rows, widths: [18, 16, 18, 18, 42, 22, 50] });
+    }
+
     // ---------------- 需人工复核 ----------------
     const review = result.diffs.filter((d) => d.needReview);
     if (review.length) {
@@ -520,6 +557,18 @@
           f.enabled ? "是" : "否",
           f.isKey ? "是" : "",
           HOW[f.how] || f.how || "",
+        ]);
+      }
+      for (const r of (result.mapping && result.mapping.rules) || []) {
+        const how = r.action === "derived"
+          ? `派生公式：${r.expression || ""}`
+          : r.action === "ignore" ? "用户确认忽略" : "用户确认人工处理";
+        rows.push([
+          r.source === "model" ? "（云端建议，已确认）" : "（用户规则）",
+          r.target || "",
+          r.action === "derived" ? "是" : "否",
+          "",
+          how,
         ]);
       }
       sheets.push({ name: "字段映射", rows, widths: [22, 22, 10, 12, 26] });

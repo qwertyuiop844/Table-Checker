@@ -20,6 +20,8 @@
     apiKey: "",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
     model: "glm-5.3-flash",
+    enabled: true,    // 用户要求保留卡片/图片页视觉识别
+    rulesEnabled: true, // 允许云端把用户说明转换成候选规则
     verify: true,     // 两遍互校：数字幻觉只能靠"两次不一致就不给结论"挡
     maxWidth: 1400,   // 截图超过这个宽度先缩，省 token 也更快
   };
@@ -63,11 +65,18 @@
   }
 
   /**
-   * 配置是否够用：有 Key + 有地址就算就绪。
-   * 这里没有"开关"——用不用视觉由采集流程自己判断（本地一条都读不到才走这条），
-   * 不交给用户临时决定：用户不知道哪一屏本地读不出来。
+   * 配置是否够用：用户明确开启 + 有 Key + 有地址。
+   * 默认关闭，避免仅填过 Key 就在无意中把当前屏截图外发。
    */
   function readiness(cfg) {
+    if (!cfg.enabled) return { ok: false, why: "DISABLED", text: "视觉识别未开启" };
+    if (!cfg.apiKey) return { ok: false, why: "NO_KEY", text: "还没有填 API Key" };
+    if (!cfg.baseUrl) return { ok: false, why: "NO_URL", text: "还没有填接口地址" };
+    return { ok: true, why: "", text: "已就绪" };
+  }
+
+  function ruleReadiness(cfg) {
+    if (!cfg.rulesEnabled) return { ok: false, why: "RULES_DISABLED", text: "云端规则建议未开启" };
     if (!cfg.apiKey) return { ok: false, why: "NO_KEY", text: "还没有填 API Key" };
     if (!cfg.baseUrl) return { ok: false, why: "NO_URL", text: "还没有填接口地址" };
     return { ok: true, why: "", text: "已就绪" };
@@ -228,6 +237,86 @@
         return await callOnce(cfg, imageDataUrl, Object.assign({}, opts, { plain: true }));
       }
       throw e;
+    }
+  }
+
+  async function planRule(context) {
+    const cfg = await getConfig();
+    const ready = ruleReadiness(cfg);
+    if (!ready.ok) return { ok: false, why: ready.why, error: ready.text };
+    const c = context || {};
+    const prompt = [
+      "你是表格核对规则规划器。你只提出候选规则，不判断数据真假，不修改任何原始值。",
+      "用户会给一个台账单边列、相关列名、少量样例、Excel 公式和批注。",
+      "请判断它最可能是：ignore（说明/备注，不参与核对）、derived（由其他数值列计算）、manual（需要人工确认）。",
+      "如果选 derived，只能输出数字公式，字段引用必须写成 {列名}。",
+      "公式只允许：数字、{字段}、+ - * / ^、括号，以及 round/abs/min/max。",
+      "不要使用 Excel 单元格坐标，不要使用 IF、SUM、VLOOKUP 等函数。",
+      "只输出 JSON，不要 markdown。格式：",
+      '{"action":"ignore|derived|manual","target":"列名","expression":"可选公式","inputs":["输入列名"],"rounding":2,"tolerance":0.01,"reason":"一句话依据","confidence":0.0}',
+      "",
+      "上下文：",
+      JSON.stringify(c).slice(0, 12000),
+    ].join("\n");
+    const body = {
+      model: cfg.model,
+      temperature: 0.1,
+      reasoning_effort: "low",
+      response_format: { type: "json_object" },
+      messages: [{ role: "user", content: prompt }],
+    };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 45000);
+    try {
+      const res = await fetch(cfg.baseUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: ctl.signal,
+      });
+      const txt = await res.text().catch(() => "");
+      if (!res.ok) return { ok: false, why: "HTTP", error: `HTTP ${res.status}：${txt.slice(0, 300)}` };
+      let data = null;
+      try {
+        data = JSON.parse(txt);
+      } catch (_) {
+        return { ok: false, why: "BAD_RESPONSE", error: "接口没有返回 JSON" };
+      }
+      let content = data && data.choices && data.choices[0] && data.choices[0].message
+        ? data.choices[0].message.content : "";
+      if (Array.isArray(content)) {
+        content = content.map((p) => (typeof p === "string" ? p : (p && p.text) || "")).join("");
+      }
+      const parsed = parseJson(content);
+      if (!parsed) return { ok: false, why: "NO_RULE", error: "模型没有返回可解析的规则" };
+      const action = String(parsed.action || "");
+      if (["ignore", "derived", "manual"].indexOf(action) < 0) {
+        return { ok: false, why: "BAD_ACTION", error: `模型返回了不支持的规则类型：${action || "空"}` };
+      }
+      return {
+        ok: true,
+        rule: {
+          action,
+          target: String(parsed.target || c.target || "").trim(),
+          expression: String(parsed.expression || "").trim(),
+          inputs: Array.isArray(parsed.inputs) ? parsed.inputs.map(String).slice(0, 8) : [],
+          rounding: Number.isFinite(Number(parsed.rounding)) ? Number(parsed.rounding) : null,
+          tolerance: Number.isFinite(Number(parsed.tolerance)) ? Number(parsed.tolerance) : 0.01,
+          reason: String(parsed.reason || "").slice(0, 300),
+          confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0)),
+          side: "ledger",
+          enabled: true,
+          source: "model",
+          needsUserConfirm: true,
+        },
+      };
+    } catch (e) {
+      return { ok: false, why: "EXCEPTION", error: String((e && e.message) || e) };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -465,6 +554,8 @@
     getConfig,
     saveConfig,
     readiness,
+    ruleReadiness,
+    planRule,
     recognize,
     test,
     parseJson,

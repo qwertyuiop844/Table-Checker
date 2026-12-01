@@ -107,6 +107,8 @@
       const vals = [];
       let comments = 0;
       let formulas = 0;
+      const commentSamples = [];
+      const formulaSamples = [];
       for (let r = headerIndex + 1; r < rows.length; r++) {
         const row = rows[r] || [];
         if (!row.some((c) => String(c == null ? "" : c).trim())) continue;
@@ -117,13 +119,21 @@
         const m = key.match(/^([A-Z]+)(\d+)$/);
         if (!m) continue;
         if (Number(m[2]) - 1 <= headerIndex) continue;
-        if (GD.ledger ? colOf(m[1]) === ci : false) comments++;
+        if (GD.ledger ? colOf(m[1]) === ci : false) {
+          comments++;
+          if (commentSamples.length < 3 && sheet.comments[key] && sheet.comments[key].text) {
+            commentSamples.push(String(sheet.comments[key].text).slice(0, 160));
+          }
+        }
       }
       for (const [key, cell] of sheet.cells || []) {
         if (!cell || !cell.formula) continue;
         const [r, c] = key.split(",").map(Number);
         if (r <= headerIndex || c !== ci) continue;
-        if (String(cell.value || "").trim()) formulas++;
+        if (String(cell.value || "").trim()) {
+          formulas++;
+          if (formulaSamples.length < 3 && cell.formula) formulaSamples.push(String(cell.formula));
+        }
       }
 
       const hidden = (sheet.hiddenCols || []).indexOf(ci) >= 0;
@@ -138,6 +148,8 @@
         hidden,
         commentCount: comments,
         formulaCount: formulas,
+        commentSamples,
+        formulaSamples,
         filled: vals.length,
         uniqueRate: vals.length ? new Set(vals.map((v) => GD.columns.normText(v))).size / vals.length : 0,
         samples: uniqSamples(vals, 8),
@@ -387,6 +399,7 @@
       out.push({
         rowIndex: r + 1,                 // 1 基，跟 Excel 左侧行号一致
         cells: row.map((c) => String(c == null ? "" : c)),
+        observed: row.map(() => true),
         display: rowDisp.map((c) => String(c == null ? "" : c)),
         notes,
         formulas,

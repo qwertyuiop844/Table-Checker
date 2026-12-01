@@ -89,6 +89,18 @@
     return res || { ok: false, why: "NO_RESULT", error: "后台没有返回结果" };
   }
 
+  async function planRule(context) {
+    if (!global.chrome || !global.chrome.runtime || !global.chrome.runtime.sendMessage) {
+      return { ok: false, why: "NO_EXTENSION", error: "当前环境没有扩展后台" };
+    }
+    try {
+      const r = await chrome.runtime.sendMessage({ type: "GD_RULE_PLAN", context: context || {} });
+      return r || { ok: false, error: "后台没有返回规则建议" };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  }
+
   // ------------------------------------------------------------ 结果 → 记录
   function hash(s) {
     let h = 5381;
@@ -111,7 +123,16 @@
     const agree = res.agree || [];
     const width = headers.length;
 
-    const orders = rows.map((cells) => ({ orderId: "", cells: (cells || []).slice(0, width) }));
+    const orders = rows.map((cells) => {
+      const list = (cells || []).slice(0, width);
+      return {
+        orderId: "",
+        cells: list,
+        // 模型输出空串既可能是真实空值，也可能是它没看清。
+        // 这种格子不能进"字段不一致"，只能进"识别不完整"。
+        observed: list.map((v) => String(v == null ? "" : v).trim() !== ""),
+      };
+    });
 
     const confOf = (i) => {
       const a = agree[i];
@@ -164,6 +185,7 @@
     config,
     openOptions,
     harvest,
+    planRule,
     toRecords,
     toColumnMeta,
     hideOwnUI,

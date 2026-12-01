@@ -29,6 +29,8 @@
     EXTRA: "extra_in_ledger",
     DUPLICATE: "duplicate",
     UNMATCHED: "unmatched",
+    UNREAD: "unread",
+    DERIVED: "derived_error",
     // 不是"错"，只是两边写法不同（18.50% 与 18.5）。数值一致，归并成一条提示。
     FORMAT: "format_only",
     // 整列都在小幅变化（浏览数、评价数这种实时统计）。逐条报会淹掉真问题，
@@ -46,6 +48,8 @@
     extra_in_ledger: "忘删",
     duplicate: "重复记录",
     unmatched: "无法匹配",
+    unread: "识别不完整",
+    derived_error: "派生公式不符",
     format_only: "只是写法不同",
     value_drift: "整列在小幅变动",
     key_name_mismatch: "名称对不上但内容一致",
@@ -58,6 +62,8 @@
     extra_in_ledger: "missing_in_system",
     duplicate: "duplicate",
     unmatched: "ambiguous",
+    unread: "unread",
+    derived_error: "derived_error",
     format_only: "format_only",
     value_drift: "value_drift",
     key_name_mismatch: "rename",
@@ -66,6 +72,12 @@
   const cell = (rec, ci) => {
     if (!rec || !rec.cells || ci == null || ci < 0 || ci >= rec.cells.length) return "";
     return String(rec.cells[ci] == null ? "" : rec.cells[ci]).trim();
+  };
+
+  const observedOf = (rec, ci) => {
+    if (!rec || ci == null || ci < 0) return false;
+    if (!Array.isArray(rec.observed)) return true;
+    return rec.observed[ci] !== false;
   };
 
   const disp = (rec, ci) => {
@@ -134,6 +146,7 @@
     const diffs = [];
     let same = 0;
     let fuzzy = 0;
+    let unread = 0;
     let comparedCells = 0;
     /** 数值相同、写法不同的格子先攒着，最后归并成一条，不逐条刷屏 */
     const formatOnly = [];
@@ -143,6 +156,50 @@
     const keySysCi = keys.length ? keys[0].sysCi : compare[0] ? compare[0].sysCi : 0;
     const keyLedCi = keys.length ? keys[0].ledCi : compare[0] ? compare[0].ledCi : 0;
     const keyName = keys.length ? keys[0].sysName || keys[0].ledName || "" : "";
+    const keyAvailable = (rec, side) => {
+      if (!keys.length) return true;
+      return keys.every((p) => {
+        const ci = side === "sys" ? p.sysCi : p.ledCi;
+        return observedOf(rec, ci) && Boolean(cell(rec, ci));
+      });
+    };
+    const keyUnobserved = (rec, side) =>
+      keys.some((p) => !observedOf(rec, side === "sys" ? p.sysCi : p.ledCi));
+
+    const identityProblem = (rec, side, type) => {
+      const label = side === "sys" ? "网页" : "台账";
+      const unread = type === TYPE.UNREAD;
+      return {
+        type: unread ? TYPE.UNREAD : TYPE.UNMATCHED,
+        kind: unread ? KIND_OF.unread : KIND_OF.unmatched,
+        orderId: cell(rec, side === "sys" ? keySysCi : keyLedCi) || "",
+        field: {
+          name: keyName || "对齐键",
+          sysName: keyName || "",
+          ledName: keyName || "",
+          ledCi: keyLedCi,
+        },
+        systemValue: "",
+        ledgerValue: "",
+        how: unread ? "unread" : "empty_key",
+        ruleNote: unread ? `${label}对齐键没有可靠识别，未参与漏录/忘删判定` : `${label}对齐键为空`,
+        needReview: true,
+        message: unread
+          ? `${label}这一条的对齐键没有可靠识别，不能判定漏录或忘删`
+          : `${label}这一条的对齐键为空，无法判断它对应哪一条记录`,
+        suggestion: unread
+          ? `${label}这条请回到预览补上对齐键，或重新采集后再核对`
+          : `先在${label}数据里补上对齐键，再进行核对`,
+        confidence: unread ? 0.35 : 0.5,
+        evidence: {
+          system: side === "sys" ? systemEvidence(rec) : null,
+          ledger: side === "led" ? ledgerEvidence(rec, keyLedCi, keyName) : null,
+          rule: "对齐键不可用时不下漏录/忘删结论",
+        },
+        systemOrder: side === "sys" ? rec : undefined,
+        ledgerOrder: side === "led" ? rec : undefined,
+      };
+    };
 
     // ---------------- 配对成功的：逐字段比 ----------------
     for (const pair of m.pairs || []) {
@@ -153,6 +210,43 @@
       for (const p of compare) {
         const sv = cell(s, p.sysCi);
         const lv = cell(l, p.ledCi);
+        const svObserved = observedOf(s, p.sysCi);
+        const lvObserved = observedOf(l, p.ledCi);
+        if (!svObserved || !lvObserved) {
+          bad++;
+          unread++;
+          const fieldName = p.sysName || p.ledName || "";
+          const side = !svObserved ? "网页" : "台账";
+          diffs.push({
+            type: TYPE.UNREAD,
+            kind: KIND_OF.unread,
+            orderId: s.orderId || cell(s, keySysCi),
+            field: {
+              name: fieldName,
+              sysName: p.sysName || "",
+              ledName: p.ledName || "",
+              sysCi: p.sysCi,
+              ledCi: p.ledCi,
+            },
+            systemValue: svObserved ? sv : "",
+            ledgerValue: lvObserved ? lv : "",
+            how: "unread",
+            ruleNote: `${side}这一格没有可靠识别，未参与字段判错`,
+            needReview: true,
+            message: `「${fieldName}」${side}没有可靠识别，不能判定为不一致`,
+            suggestion: `${side}这一格请回到预览里手工补值，或重新采集确认后再核对`,
+            confidence: 0.35,
+            evidence: {
+              system: systemEvidence(s),
+              ledger: ledgerEvidence(l, p.ledCi, p.ledName || fieldName),
+              rule: "未识别不等于空值",
+            },
+            systemOrder: s,
+            ledgerOrder: l,
+            dup: Boolean(pair.dup),
+          });
+          continue;
+        }
         const type = pickType(p.type, null);
         const r = rules.compare(sv, lv, type, {
           statusLike: p.role === "status",
@@ -377,6 +471,12 @@
     const suspectBySys = new Map();
     for (const sp of m.suspects || []) suspectBySys.set(sp.sys, sp);
     const suspectLed = new Set((m.suspects || []).map((sp) => sp.led));
+    const sysIdentityGap = (m.unmatchedSys || []).some(
+      (item) => item && item.record && !keyAvailable(item.record, "sys")
+    );
+    const ledIdentityGap = (m.unmatchedLed || []).some(
+      (item) => item && item.record && !keyAvailable(item.record, "led")
+    );
 
     for (const sp of m.suspects || []) {
       const s = sp.sys;
@@ -409,6 +509,24 @@
     for (const item of m.unmatchedSys || []) {
       const s = item.record;
       if (suspectBySys.has(s)) continue;
+      if (!keyAvailable(s, "sys")) {
+        diffs.push(identityProblem(s, "sys", keyUnobserved(s, "sys") ? TYPE.UNREAD : TYPE.UNMATCHED));
+        continue;
+      }
+      if (ledIdentityGap) {
+        diffs.push({
+          type: TYPE.UNMATCHED,
+          kind: KIND_OF.unmatched,
+          orderId: s.orderId || cell(s, keySysCi),
+          message: "台账里有记录的对齐键没有识别，暂不判定这条是不是漏录",
+          suggestion: "先回到预览补齐台账侧缺失的对齐键，再重新核对",
+          needReview: true,
+          confidence: 0.4,
+          evidence: { system: systemEvidence(s), ledger: null, rule: "对齐键不完整时暂缓结论" },
+          systemOrder: s,
+        });
+        continue;
+      }
       diffs.push({
         type: TYPE.MISSING,
         kind: KIND_OF.missing_in_ledger,
@@ -425,6 +543,24 @@
     for (const item of m.unmatchedLed || []) {
       const l = item.record;
       if (suspectLed.has(l)) continue;
+      if (!keyAvailable(l, "led")) {
+        diffs.push(identityProblem(l, "led", keyUnobserved(l, "led") ? TYPE.UNREAD : TYPE.UNMATCHED));
+        continue;
+      }
+      if (sysIdentityGap) {
+        diffs.push({
+          type: TYPE.UNMATCHED,
+          kind: KIND_OF.unmatched,
+          orderId: cell(l, keyLedCi) || cell(l, 0),
+          message: "网页有记录的对齐键没有识别，暂不判定这条是不是忘删",
+          suggestion: "先回到预览补齐网页侧缺失的对齐键，再重新核对",
+          needReview: true,
+          confidence: 0.4,
+          evidence: { system: null, ledger: ledgerEvidence(l, keyLedCi, keyName), rule: "对齐键不完整时暂缓结论" },
+          ledgerOrder: l,
+        });
+        continue;
+      }
       const oid = cell(l, keyLedCi) || cell(l, 0);
       diffs.push({
         type: TYPE.EXTRA,
@@ -548,6 +684,7 @@
       extraInLedger: count(TYPE.EXTRA),
       duplicate: count(TYPE.DUPLICATE),
       unmatched: count(TYPE.UNMATCHED),
+      unread: count(TYPE.UNREAD),
       renamed: count(TYPE.RENAME),
       // 数值一致、只差写法：单独计数，不进「字段错误」
       formatOnly: formatOnly.length,

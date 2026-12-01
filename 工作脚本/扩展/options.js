@@ -1,9 +1,8 @@
 /**
  * options.js —— 设置页
  *
- * 只有三项：Key、接口地址、模型。
- * 没有"是否使用 AI"的开关：用不用由采集流程自己判断（本地一条都读不到才走视觉），
- * 用户不可能知道哪一屏本地读不出来。想彻底不联网，把 Key 清空即可。
+ * 视觉识别默认关闭。用户明确勾选后，才允许本地读空时截图外发。
+ * 清空 Key 或取消勾选，都会让这条通道一次请求也不发。
  *
  * 密钥只走 chrome.storage.local，不写死在任何文件里。
  * 这样源码、打包 zip、git 历史里都不会出现它。
@@ -14,6 +13,8 @@ const DEFAULTS = {
   apiKey: "",
   baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
   model: "glm-5.3-flash",
+  enabled: true,
+  rulesEnabled: true,
   verify: true,
   maxWidth: 1400,
 };
@@ -27,6 +28,8 @@ function setStatus(text, tone) {
 }
 
 function fill(cfg) {
+  $("enabled").checked = Boolean(cfg.enabled);
+  $("rulesEnabled").checked = Boolean(cfg.rulesEnabled);
   $("key").value = cfg.apiKey || "";
   $("baseUrl").value = cfg.baseUrl || DEFAULTS.baseUrl;
   $("model").value = cfg.model || DEFAULTS.model;
@@ -34,6 +37,8 @@ function fill(cfg) {
 
 function collect() {
   return {
+    enabled: Boolean($("enabled").checked),
+    rulesEnabled: Boolean($("rulesEnabled").checked),
     apiKey: $("key").value.trim(),
     baseUrl: $("baseUrl").value.trim() || DEFAULTS.baseUrl,
     model: $("model").value.trim() || DEFAULTS.model,
@@ -50,7 +55,11 @@ async function load() {
 async function save() {
   const cfg = collect();
   await chrome.storage.local.set({ [STORE_KEY]: cfg });
-  setStatus(cfg.apiKey ? "已保存" : "已保存；没填 Key，程序不会联网", "ok");
+  setStatus(
+    (!cfg.enabled && !cfg.rulesEnabled) ? "已保存；云端功能均关闭，程序不会联网" :
+      (cfg.apiKey ? "已保存" : "已保存；没填 Key，程序不会联网"),
+    "ok"
+  );
   setTimeout(() => setStatus(""), 2400);
 }
 

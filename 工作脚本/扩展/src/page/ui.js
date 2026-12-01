@@ -264,6 +264,15 @@
     .pairbox .note { font-size: 11.5px; color: var(--faint); line-height: 1.5; margin-top: 4px; }
     .pairbox .none { font-size: 12px; color: var(--faint); padding: 2px 0 4px; }
     .pairbox .pr .ck { flex: none; width: 13px; height: 13px; margin: 0; accent-color: var(--brand); }
+    .rules { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+    .rules .rt { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .rules .rule { border: 1px solid var(--line); border-radius: 7px; padding: 7px; margin-bottom: 6px; background: #fbfcfe; }
+    .rules .rhead { display: flex; gap: 6px; align-items: center; }
+    .rules .rname { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rules .rsample { color: var(--faint); font-size: 11.5px; margin-top: 3px; overflow-wrap: anywhere; }
+    .rules input.rtxt { width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid #cfd4da; border-radius: 6px; font: inherit; font-size: 12px; }
+    .rules .racts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .rules .proposal { margin-top: 6px; padding: 6px; border-radius: 6px; background: #eef5ff; color: #174c80; font-size: 11.5px; line-height: 1.55; overflow-wrap: anywhere; }
     .pairbox .pr .keybtn {
       flex: none; height: 24px; padding: 0 5px; font-size: 11px; line-height: 1;
       border: 1px solid #d5d8dd; border-radius: 5px; background: #fff; color: var(--muted); cursor: pointer;
@@ -298,6 +307,8 @@
     missing_in_system: "del",
     field_mismatch: "mark",
     ambiguous: "doubt",
+    unread: "doubt",
+    derived_error: "mark",
     duplicate: "doubt",
     // 写法不同不是错，用最轻的样式，别跟真差异抢注意力
     format_only: "note",
@@ -307,6 +318,8 @@
     missing_in_system: "忘删",
     field_mismatch: "字段错误",
     ambiguous: "无法匹配",
+    unread: "识别不完整",
+    derived_error: "派生公式不符",
     duplicate: "重复记录",
     format_only: "写法不同",
     value_drift: "整列在变",
@@ -417,7 +430,11 @@
     const btnAdd = el("button", "mini-btn", "+ 加一列");
     pairFoot.appendChild(btnAdd);
     const pairNote = el("div", "note", "");
-    pairBox.append(pairHead, pairList, pairFoot, pairNote);
+    const ruleBox = el("div", "rules");
+    const ruleTitle = el("div", "rt", "单边列与规则");
+    const ruleList = el("div", "rlist");
+    ruleBox.append(ruleTitle, ruleList);
+    pairBox.append(pairHead, pairList, pairFoot, pairNote, ruleBox);
 
     // 会话条
     const session = el("div", "session");
@@ -772,6 +789,105 @@
       pairList.scrollTop = pairList.scrollHeight;
     });
 
+    function ruleLabel(rule) {
+      if (!rule) return "";
+      if (rule.action === "derived") return `派生公式：${rule.expression || "未填写"}`;
+      if (rule.action === "ignore") return "已标记：说明/备注，不参与核对";
+      return "已标记：需要人工处理";
+    }
+
+    function renderRules(data) {
+      ruleList.innerHTML = "";
+      const orphans = data || [];
+      ruleTitle.textContent = `单边列与规则（${orphans.length}）`;
+      if (!orphans.length) {
+        ruleList.appendChild(el("div", "none", "没有未处理的台账单边列"));
+        return;
+      }
+      for (const col of orphans) {
+        const box = el("div", "rule");
+        const head = el("div", "rhead");
+        head.appendChild(el("div", "rname", col.name || "未命名列"));
+        box.appendChild(head);
+        const sample = (col.samples || []).slice(0, 3).join(" / ");
+        if (sample) box.appendChild(el("div", "rsample", `样例：${sample}`));
+        if (col.formulaSamples && col.formulaSamples.length) {
+          box.appendChild(el("div", "rsample", `Excel 公式：${col.formulaSamples[0]}`));
+        }
+        if (col.commentSamples && col.commentSamples.length) {
+          box.appendChild(el("div", "rsample", `批注：${col.commentSamples[0]}`));
+        }
+        if (col.rule) {
+          box.appendChild(el("div", "proposal", ruleLabel(col.rule)));
+          const acts = el("div", "racts");
+          const del = el("button", "mini-btn", "删除规则");
+          del.addEventListener("click", () => {
+            if (h.onRuleRemove) h.onRuleRemove(col.name);
+          });
+          acts.appendChild(del);
+          box.appendChild(acts);
+          ruleList.appendChild(box);
+          continue;
+        }
+
+        const input = document.createElement("input");
+        input.className = "rtxt";
+        input.type = "text";
+        input.placeholder = "输入说明，例如：BMI 由体重÷身高²计算";
+        box.appendChild(input);
+        const acts = el("div", "racts");
+        const ask = el("button", "mini-btn", "让模型理解");
+        const ignore = el("button", "mini-btn", "忽略此列");
+        const manual = el("button", "mini-btn", "人工处理");
+        const proposal = el("div", "proposal");
+        proposal.style.display = "none";
+        ask.addEventListener("click", async () => {
+          if (!h.onRuleExplain) return;
+          ask.disabled = true;
+          ask.textContent = "分析中…";
+          proposal.style.display = "";
+          proposal.textContent = "正在请求规则建议，只发送这一列附近的少量信息…";
+          try {
+            const r = await h.onRuleExplain({ name: col.name, note: input.value.trim() });
+            if (!r || !r.ok) {
+              proposal.textContent = "没有生成规则：" + ((r && r.error) || "未知错误");
+              return;
+            }
+            const rule = r.rule;
+            proposal.textContent = [
+              ruleLabel(rule),
+              rule.reason ? `依据：${rule.reason}` : "",
+              "确认后才会启用。",
+            ].filter(Boolean).join("\n");
+            proposal.style.whiteSpace = "pre-wrap";
+            acts.querySelectorAll(".rule-confirm").forEach((n) => n.remove());
+            const ok = el("button", "mini-btn", "确认启用");
+            ok.classList.add("rule-confirm");
+            ok.addEventListener("click", () => {
+              if (h.onRuleAccept) h.onRuleAccept(rule);
+            });
+            acts.appendChild(ok);
+          } finally {
+            ask.disabled = false;
+            ask.textContent = "让模型理解";
+          }
+        });
+        ignore.addEventListener("click", () => {
+          if (h.onRuleAccept) {
+            h.onRuleAccept({ action: "ignore", target: col.name, side: "ledger", enabled: true, source: "user", reason: "用户标记为说明/备注" });
+          }
+        });
+        manual.addEventListener("click", () => {
+          if (h.onRuleAccept) {
+            h.onRuleAccept({ action: "manual", target: col.name, side: "ledger", enabled: true, source: "user", reason: "用户标记为人工处理" });
+          }
+        });
+        acts.append(ask, ignore, manual);
+        box.append(acts, proposal);
+        ruleList.appendChild(box);
+      }
+    }
+
     // ---------- 对外接口 ----------
     const api = {
       host,
@@ -885,6 +1001,7 @@
         pairData.ledCols = d.ledCols || [];
         pairData.pairs = d.pairs || [];
         pairData.errors = d.errors || [];
+        renderRules(d.orphans || []);
 
         // 工作表下拉：只有一个可用的表就不显示，省地方
         const sheets = d.sheets || [];
@@ -989,6 +1106,8 @@
           field_mismatch: diffs.filter((d) => d.kind === "field_mismatch").length,
           duplicate: diffs.filter((d) => d.kind === "duplicate").length,
           ambiguous: diffs.filter((d) => d.kind === "ambiguous").length,
+          unread: diffs.filter((d) => d.kind === "unread").length,
+          derived_error: diffs.filter((d) => d.kind === "derived_error").length,
           rename: diffs.filter((d) => d.kind === "rename").length,
         };
         const chips = el("div", "chips");
@@ -999,6 +1118,8 @@
           ["field_mismatch", "mark", "字段错误"],
           ["duplicate", "doubt", "重复"],
           ["rename", "doubt", "名称对不上"],
+          ["unread", "doubt", "未识别"],
+          ["derived_error", "mark", "公式不符"],
           ["ambiguous", "doubt", "无法匹配"],
         ];
         for (const [k, cls, label] of chipDefs) {
@@ -1119,6 +1240,8 @@
       if (s.missingInSystem) parts.push(`多录${s.missingInSystem}`);
       if (s.fieldMismatch) parts.push(`字段错${s.fieldMismatch}`);
       if (s.duplicate) parts.push(`重复${s.duplicate}`);
+      if (s.unread) parts.push(`未识别${s.unread}`);
+      if (s.derivedError) parts.push(`公式不符${s.derivedError}`);
       if (s.ambiguous) parts.push(`无法匹配${s.ambiguous}`);
       if (s.needReview) parts.push(`需复核${s.needReview}`);
       let text = `共 ${total} 处：${parts.join("  ")}`;

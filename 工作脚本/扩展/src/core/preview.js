@@ -35,6 +35,7 @@
       raw: f.raw,
       role: f.role,
       edited: !!f.edited,
+      observed: f.observed !== false,
     }));
   }
 
@@ -55,8 +56,12 @@
       const s = b[i];
       const nv = String((s && s.v) == null ? "" : s.v);
       const ov = String((o && o.v) == null ? "" : o.v);
-      const v = nv || ov;
       const base = s || o || { k: "", ci: i, v: "", raw: "" };
+      // 新屏明确看到了这一格时，即使值为空也要覆盖旧值；
+      // 只有新屏没看到这一列时才保留旧值。
+      const seenNow = !!(s && s.observed !== false);
+      const oldSeen = !!(o && o.observed !== false);
+      const v = seenNow ? nv : ov;
       out.push({
         k: base.k,
         ci: base.ci === undefined ? i : base.ci,
@@ -64,6 +69,7 @@
         raw: base.raw === undefined ? v : base.raw || v,
         role: base.role,
         edited: !!(base.edited || (o && o.edited)),
+        observed: seenNow || oldSeen,
       });
     }
     return out;
@@ -284,6 +290,7 @@
     if (!f.edited) f.raw = f.v;
     f.v = v;
     f.edited = true;
+    f.observed = true;
 
     // 对齐键被改：跟着更新 id.raw，否则核对时还是拿旧编号去匹配
     const isKey = f.role === "key" || (!hasKeyField(r) && idx === 0);
@@ -344,6 +351,7 @@
         raw: v,
         role: i === keyCi ? "key" : "",
         edited: true,
+        observed: true,
       });
     });
     if (!fields.length) return { ok: false, why: "没有字段" };
@@ -388,6 +396,7 @@
     if (!r || r.deleted) return false;
     if (r.review) return true;
     if (typeof r.conf === "number" && r.conf < 0.5) return true;
+    if ((r.fields || []).some((f) => f.observed === false)) return true;
     if (GD.record && GD.record.validate) {
       const bad = GD.record.validate(r);
       // "缺少来源探测器"对人工补录不成立，别把它算成识别失败

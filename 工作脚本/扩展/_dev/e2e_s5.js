@@ -221,8 +221,9 @@ function sheetNamesOf(file) {
     "x = z.read('xl/workbook.xml').decode('utf-8')",
     "print('\\n'.join(re.findall(r'<sheet[^>]*name=\"([^\"]+)\"', x)))",
   ].join("\n");
-  let r = spawnSync("python", ["-c", py, file], { encoding: "utf8" });
-  if (r.status !== 0) r = spawnSync("py", ["-c", py, file], { encoding: "utf8" });
+  const env = Object.assign({}, process.env, { PYTHONIOENCODING: "utf-8" });
+  let r = spawnSync("python", ["-c", py, file], { encoding: "utf8", env });
+  if (r.status !== 0) r = spawnSync("py", ["-c", py, file], { encoding: "utf8", env });
   if (r.status !== 0) return null;
   return String(r.stdout || "").split(/\r?\n/).filter(Boolean);
 }
@@ -244,6 +245,15 @@ function sheetNamesOf(file) {
   });
 
   const p = await openPage(`${BASE}/mock-gongdan.html`);
+  // 只读屏幕内的行，测试结果不能再受 headless 默认窗口大小影响。
+  await p.send("Emulation.setDeviceMetricsOverride", {
+    width: 1400,
+    height: 905,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await p.send("Page.reload", { ignoreCache: true });
+  await sleep(500);
   await injectAll(p);
   await ev(p, "window.__GONGDAN_ASSIST.start()");
   await sleep(500);
@@ -488,6 +498,21 @@ function sheetNamesOf(file) {
     const cmpCount = rows.filter((r) => !r.key && r.checked && r.led).length;
     ok(cmpCount === 4, "默认核对 4 项内容", cmpCount);
     ok(rows.every((r) => r.key || !r.disabled), "非键列的勾选框都可操作", rows);
+    const orphanBefore = await ev(p, `${ROOT}.querySelectorAll('.rules .rule').length`);
+    ok(orphanBefore > 0, "台账单边列进入规则助手", orphanBefore);
+    const ignored = await ev(p, `(() => {
+      const r = ${ROOT};
+      const box = r.querySelector('.rules .rule');
+      if (!box) return { ok: false };
+      const name = (box.querySelector('.rname') || {}).textContent || '';
+      const btn = [...box.querySelectorAll('button')].find(b => b.textContent === '忽略此列');
+      if (!btn) return { ok: false, name };
+      btn.click();
+      return { ok: true, name };
+    })()`);
+    await sleep(400);
+    const orphanAfter = await ev(p, `${ROOT}.querySelectorAll('.rules .rule').length`);
+    ok(ignored && ignored.ok && orphanAfter === orphanBefore - 1, "用户确认忽略后单边列移出待处理", { ignored, orphanBefore, orphanAfter });
 
     // 比对行是一句话，位置会随表单行数变，按内容找而不是按下标取
     const rowTexts = await ev(p, panelAll(".row .v"));
@@ -556,11 +581,13 @@ function sheetNamesOf(file) {
         hasSysName: keys.length ? typeof maps[keys[0]].fields[0].sysName : "",
         hasCi: keys.length ? ("ledCi" in maps[keys[0]].fields[0] && maps[keys[0]].fields[0].ledCi > -1) : false,
         keyUsesName: keys.length ? !/\d/.test(String(maps[keys[0]].fields[0].ledCi || "")) : false,
+        rules: keys.length ? (maps[keys[0]].rules || []).length : 0,
       };
     })()`);
     ok(saved.count === 1, "存下 1 份映射", saved.count);
-    ok(/^v1::/.test(saved.key), "映射指纹带版本号（以后改格式不会串）", saved.key);
+    ok(/^v2::/.test(saved.key), "映射指纹带版本号（以后改格式不会串）", saved.key);
     ok(saved.fields === 6, "页面 6 列都存下来了（含没配对的那列，下次打开还在）", saved.fields);
+    ok(saved.rules === 1, "用户确认的单边列规则随映射保存", saved.rules);
     // 存的必须是列名。存列号的话，台账插一列之后会安静地比错列。
     const byName = await ev(p, `(() => {
       const all = JSON.parse(sessionStorage.getItem("__stub_storage__") || "{}");

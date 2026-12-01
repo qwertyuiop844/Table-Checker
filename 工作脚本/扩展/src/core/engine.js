@@ -37,17 +37,21 @@
     }
     return (records || []).map((r) => {
       const cells = new Array((sysCols || []).length).fill("");
+      const observed = new Array((sysCols || []).length).fill(false);
+      const srcObserved = Array.isArray(r.observed) ? r.observed : [];
       if (Array.isArray(r.cells) && r.cells.length) {
         for (let i = 0; i < Math.min(r.cells.length, cells.length); i++) {
           cells[i] = String(r.cells[i] == null ? "" : r.cells[i]);
+          observed[i] = srcObserved.length ? srcObserved[i] !== false : true;
         }
       }
       for (const f of r.fields || []) {
         const ci = byName.get(nameKey(f.k));
         if (ci == null) continue;
         cells[ci] = String(f.v == null ? "" : f.v);
+        observed[ci] = f.observed !== false;
       }
-      return Object.assign({}, r, { cells });
+      return Object.assign({}, r, { cells, observed });
     });
   }
 
@@ -118,7 +122,13 @@
       opts: { statusEquivalence: o.statusEquivalence },
     });
 
-    let diffs = built.diffs;
+    const derived = GD.formula
+      ? GD.formula.checkRules(ledger, ledModel, mapping.rules || [])
+      : { diffs: [], warnings: [], checks: 0 };
+    let diffs = built.diffs.concat(derived.diffs);
+    for (const w of derived.warnings || []) {
+      if (warnings.indexOf(w) < 0) warnings.push(w);
+    }
     let pending = 0;
     if (o.deferMissing) {
       const kept = diffs.filter((d) => d.type !== GD.diff.TYPE.EXTRA);
@@ -139,6 +149,8 @@
       extraInLedger: count(GD.diff.TYPE.EXTRA),
       duplicate: count(GD.diff.TYPE.DUPLICATE),
       unmatched: count(GD.diff.TYPE.UNMATCHED),
+      unread: count(GD.diff.TYPE.UNREAD),
+      derivedError: count(GD.diff.TYPE.DERIVED),
       // 数值一致、只差显示写法（18.50% / 18.5）：单独计数，不算错
       formatOnly: (built.stats && built.stats.formatOnly) || 0,
       needReview: diffs.filter((d) => d.needReview).length,
@@ -155,6 +167,12 @@
     }
     if (stats.needReview) {
       warnings.push(`${stats.needReview} 条差异需要人工复核（可能只是写法不同）`);
+    }
+    if (stats.unread) {
+      warnings.push(`${stats.unread} 格没有可靠识别，已单列为「识别不完整」，没有当作空值判错`);
+    }
+    if (derived.checks) {
+      warnings.push(`已按 ${(mapping.rules || []).filter((r) => r.action === "derived" && r.enabled !== false).length} 条派生公式校验 ${derived.checks} 行`);
     }
     if (!system.length) {
       warnings.push("没有可核对的网页记录——先在预览里确认采集结果");

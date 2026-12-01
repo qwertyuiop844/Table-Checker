@@ -84,6 +84,7 @@
     opts = opts || {};
     order = order || {};
     const cells = Array.isArray(order.cells) ? order.cells : [];
+    const observed = Array.isArray(order.observed) ? order.observed : [];
     const headers = opts.headers || [];
     const keys = keyColumnSet(opts.keyCols);
     const width = Math.max(cells.length, headers.length);
@@ -96,6 +97,9 @@
         v,
         raw: v,
         role: roleAt(ci, keys, opts.roles),
+        // 默认兼容老调用方：有字段就视为看过这一格。
+        // 横向滚动、视觉识别等无法确认某一格时显式传 observed:false。
+        observed: observed[ci] !== false,
       });
     }
     const extras = {};
@@ -174,6 +178,7 @@
     const out = {
       orderId: text(id.raw),
       cells: fields.map((f) => text(f.v)),
+      observed: fields.map((f) => f.observed !== false),
       softKey: !!id.soft,
       rowIndex: Number(origin.row) || 0,
       source: origin.source || "system",
@@ -226,7 +231,7 @@
       rid: udr.rid,
       id: udr.id && udr.id.raw,
       soft: !!(udr.id && udr.id.soft),
-      fields: (udr.fields || []).map((f) => [f.k, f.v]),
+      fields: (udr.fields || []).map((f) => [f.k, f.v, f.observed !== false]),
       detector: udr.origin && udr.origin.detector,
       region: udr.origin && udr.origin.region,
       page: udr.origin && udr.origin.page,

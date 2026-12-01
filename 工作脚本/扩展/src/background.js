@@ -24,6 +24,7 @@ const FILES = [
   "src/core/rules.js",
   "src/core/match.js",
   "src/core/diff.js",
+  "src/core/formula.js",
   "src/core/engine.js",
   "src/core/record.js",
   "src/core/identity.js",
@@ -139,10 +140,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ok: true,
           ready: ready.ok,
           text: ready.text,
+          rulesReady: GDVision.ruleReadiness(cfg).ok,
+          rulesText: GDVision.ruleReadiness(cfg).text,
           model: cfg.model,
           verify: !!cfg.verify,
         });
       })
+      .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
+
+  if (type === "GD_RULE_PLAN") {
+    GDVision.planRule(msg.context || {})
+      .then(sendResponse)
       .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
     return true;
   }

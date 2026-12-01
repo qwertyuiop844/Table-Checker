@@ -306,6 +306,9 @@
             // 只凭一列相同就配对太松：豆瓣里「评分 8.1」能让《777》配到《圣母》。
             // 所以还要求"一半以上的列也对得上"，这是同一本书的底线。
             const sc = contentScore(s, l, cmpPairs);
+            // 默认关闭。编号是身份，不能因为其他列相似就把漏录/忘删消费掉。
+            // 只有调用方显式要求对比实验时才允许这条旧路径。
+            if (!input.allowSecondaryAuto) continue;
             if (sc.same < 2 || sc.score < 0.5) continue;
             takenSys.add(s);
             takenLed.add(l);
@@ -344,9 +347,16 @@
         // 两个条件要同时满足：至少两列内容一致 **而且** 一致率过 60%。
         // 只满足一个就提示的话，4 列的表里"两列碰巧一样"太容易发生，
         // 豆瓣一次就能刷出十几条"这和某行有点像"，全是噪声。
-        if (sc.same < 2 || sc.score < 0.6) continue;
+        const keySim = GD.norm.idSimilarity(
+          cellOf(s, keyPairs[0].sysCi),
+          cellOf(l, keyPairs[0].ledCi)
+        );
+        // 编号只差一点、且至少一格内容相同，可以提示"可能就是它"，
+        // 但仍留在疑似区，绝不自动配成同一条。
+        const nearKey = keySim >= 0.8 && sc.same >= 1;
+        if (!nearKey && (sc.same < 2 || sc.score < 0.6)) continue;
         if (!best || sc.score > best.score || (sc.score === best.score && sc.same > best.same)) {
-          best = { ...sc, l };
+          best = { ...sc, l, keySim };
         }
       }
       if (best) {
@@ -356,6 +366,7 @@
           score: best.score,
           same: best.same,
           total: best.total,
+          keySim: best.keySim,
         });
       }
     }

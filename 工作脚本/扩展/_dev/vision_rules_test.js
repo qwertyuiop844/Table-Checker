@@ -79,13 +79,64 @@ ok("取最外层大括号", (() => {
 })());
 
 // ---------------------------------------------------------------- 配置门槛
+ok("视觉识别默认开启", V.DEFAULTS.enabled === true);
+ok("规则建议默认开启", V.DEFAULTS.rulesEnabled === true);
 ok("没 Key 不放行", V.readiness({ apiKey: "", baseUrl: "x", enabled: true }).ok === false);
 ok("关着也不放行", V.readiness({ apiKey: "k", baseUrl: "x", enabled: false }).ok === false);
 ok("齐了才放行", V.readiness({ apiKey: "k", baseUrl: "x", enabled: true }).ok === true);
+ok("规则建议关闭不放行", V.ruleReadiness({ apiKey: "k", baseUrl: "x", rulesEnabled: false }).ok === false);
+ok("规则建议齐了才放行", V.ruleReadiness({ apiKey: "k", baseUrl: "x", rulesEnabled: true }).ok === true);
 
-// ---------------------------------------------------------------- 输出
-console.log(`视觉规则离线测试：${pass} 项通过，${fails.length} 项失败`);
-if (fails.length) {
-  for (const f of fails) console.log("  ✗ " + f);
-  process.exitCode = 1;
-}
+// ---------------------------------------------------------------- 规则规划（不发真实请求）
+(async () => {
+  const fakeKey = "test-secret-key-never-print";
+  let auth = "";
+  const oldFetch = globalThis.fetch;
+  const oldChrome = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => ({
+          [V.STORE_KEY]: { apiKey: fakeKey, baseUrl: "https://example.invalid", rulesEnabled: true, enabled: true },
+        }),
+      },
+    },
+  };
+  globalThis.fetch = async (_url, opts) => {
+    auth = String(opts && opts.headers && opts.headers.Authorization || "");
+    return {
+      ok: true,
+      text: async () => JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              action: "derived",
+              target: "BMI",
+              expression: "round({体重}/({身高}/100)^2, 2)",
+              inputs: ["身高", "体重"],
+              rounding: 2,
+              tolerance: 0.01,
+              reason: "身高体重计算",
+              confidence: 0.9,
+            }),
+          },
+        }],
+      }),
+    };
+  };
+  try {
+    const r = await V.planRule({ target: "BMI", ledgerColumns: ["身高", "体重", "BMI"] });
+    ok("规则规划返回受控派生规则", r.ok && r.rule.action === "derived" && /round/.test(r.rule.expression), r);
+    ok("请求使用后台密钥鉴权", auth === "Bearer " + fakeKey);
+    ok("返回给页面的规则不含密钥", JSON.stringify(r).indexOf(fakeKey) < 0);
+  } finally {
+    globalThis.fetch = oldFetch;
+    globalThis.chrome = oldChrome;
+  }
+
+  console.log(`视觉规则离线测试：${pass} 项通过，${fails.length} 项失败`);
+  if (fails.length) {
+    for (const f of fails) console.log("  ✗ " + f);
+    process.exitCode = 1;
+  }
+})();
