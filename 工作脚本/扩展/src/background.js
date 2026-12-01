@@ -1,13 +1,18 @@
 /**
  * background.js —— 扩展的后台服务
  *
- * 只做一件事：点击工具栏图标时，把面板注入当前页面。
+ * 两件事：
+ *   1. 点击工具栏图标时，把面板注入当前页面；
+ *   2. 视觉识别通道：卡片类页面读不出来时，由这里截图 + 调模型。
+ *      密钥只存在 chrome.storage.local，页面脚本永远拿不到它。
  *
  * 为什么不在 manifest 里用 content_scripts 自动注入所有网页：
  *   那样安装时会要求「读取您访问的所有网站上的数据」，权限提示吓人，
  *   而且等于让工具在你看银行、看邮箱时也站在旁边。
  *   这里用 activeTab —— 只有你亲手点了图标，它才获得这一页的读取权。
  */
+
+importScripts("/src/bg/vision.js");
 
 const FILES = [
   "src/core/normalize.js",
@@ -30,11 +35,14 @@ const FILES = [
   "src/page/extract/util.js",
   "src/page/extract/form.js",
   "src/page/extract/card.js",
+  "src/page/extract/cards.js",
   "src/page/extract/kv.js",
   "src/page/extract/registry.js",
   "src/page/stability.js",
   "src/page/pager.js",
   "src/page/scan.js",
+  "src/page/sweep.js",
+  "src/page/vision.js",
   "src/page/ui.js",
   "src/page/preview.js",
   "src/page/main.js",
@@ -97,3 +105,72 @@ chrome.action.onClicked.addListener(async (tab) => {
     await flashBadge(tabId, "!");
   }
 });
+
+// ------------------------------------------------------------ 视觉识别通道
+/**
+ * 页面脚本（content script）只能发这三种消息：
+ *   GD_VISION_CONFIG  问配置够不够用（不回传 Key）
+ *   GD_VISION         要一次识别：这里负责截图并调模型
+ *   GD_VISION_TEST    设置页的连通性测试
+ * 截图放在 background 做，因为 captureVisibleTab 只有扩展上下文能调。
+ */
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const type = msg && msg.type;
+  if (!type || type.indexOf("GD_") !== 0) return false;
+
+  if (type === "GD_OPEN_OPTIONS") {
+    chrome.runtime.openOptionsPage();
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (type === "GD_VISION_TEST") {
+    GDVision.test()
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
+
+  if (type === "GD_VISION_CONFIG") {
+    GDVision.getConfig()
+      .then((cfg) => {
+        const ready = GDVision.readiness(cfg);
+        sendResponse({
+          ok: true,
+          ready: ready.ok,
+          text: ready.text,
+          model: cfg.model,
+          verify: !!cfg.verify,
+        });
+      })
+      .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
+
+  if (type === "GD_VISION") {
+    (async () => {
+      const tabId = sender && sender.tab && sender.tab.id;
+      if (typeof tabId !== "number") return { ok: false, why: "NO_TAB", error: "找不到当前标签页" };
+      let dataUrl = "";
+      try {
+        dataUrl = await chrome.tabs.captureVisibleTab(sender.tab.windowId, {
+          format: "jpeg",
+          quality: 88,
+        });
+      } catch (e) {
+        return {
+          ok: false,
+          why: "NO_CAPTURE",
+          error: "截不到屏：" + String((e && e.message) || e),
+        };
+      }
+      return GDVision.recognize({ dataUrl, hint: (msg && msg.hint) || "" });
+    })()
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, why: "EXCEPTION", error: String((e && e.message) || e) }));
+    return true; // 异步回复
+  }
+
+  return false;
+});
+

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>表格核对助手 · 设置</title>
+<style>
+  :root {
+    --brand: #185FA5;
+    --text: #1f2329;
+    --muted: #5f6570;
+    --faint: #8b919c;
+    --line: #e3e6ea;
+    --bg: #f5f7fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 60px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.65 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+  .card {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card .desc { color: var(--faint); font-size: 12.5px; margin: 0 0 14px; }
+  label.field { display: block; margin-bottom: 14px; }
+  label.field > span {
+    display: block;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  input[type="text"], input[type="password"], select {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    background: #fff;
+    border: 1px solid #cfd4da;
+    border-radius: 8px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(24,95,165,.1); }
+  .keyrow { display: flex; gap: 8px; }
+  .keyrow input { flex: 1; }
+  .keyrow button {
+    flex: none;
+    height: 36px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--muted);
+    background: #fff;
+    border: 1px solid #cfd4da;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .keyrow button:hover { border-color: var(--brand); color: var(--brand); }
+  .toggle { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+  .toggle input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--brand); flex: none; }
+  .toggle .tx { font-size: 13px; }
+  .toggle .tx small { display: block; color: var(--faint); font-size: 12px; line-height: 1.6; }
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .btn {
+    height: 36px;
+    padding: 0 18px;
+    font: inherit;
+    font-size: 13px;
+    border-radius: 8px;
+    border: 1px solid var(--brand);
+    background: var(--brand);
+    color: #fff;
+    cursor: pointer;
+  }
+  .btn.ghost { background: #fff; color: var(--muted); border-color: #cfd4da; }
+  .btn:hover { opacity: .92; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .status { font-size: 12.5px; color: var(--muted); }
+  .status.ok { color: #1D9E75; }
+  .status.err { color: #A32D2D; }
+  .note {
+    background: #FAEEDA;
+    border: 1px solid #EFC98A;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 1.7;
+    color: #6b4a12;
+  }
+  .note b { color: #412402; }
+  .hint { font-size: 12px; color: var(--faint); margin-top: 6px; line-height: 1.6; }
+  code {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    background: #eef1f5;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>视觉识别设置</h1>
+  <div class="sub">只用于「卡片 / 列表类页面」，由程序自动判断是否需要，面板上没有开关。</div>
+
+  <div class="card">
+    <h2>接口</h2>
+    <p class="desc">地址和模型名一般不用改。密钥只保存在这台电脑的扩展存储里。</p>
+
+    <label class="field">
+      <span>API Key</span>
+      <div class="keyrow">
+        <input id="key" type="password" placeholder="粘贴你的 Key" autocomplete="off" spellcheck="false">
+        <button id="peek" type="button">显示</button>
+      </div>
+      <div class="hint">填完点下面的「保存」。密钥不会写进任何代码或日志，也不会随报告导出。</div>
+    </label>
+
+    <label class="field">
+      <span>接口地址</span>
+      <input id="baseUrl" type="text" spellcheck="false">
+    </label>
+
+    <label class="field">
+      <span>模型</span>
+      <input id="model" type="text" spellcheck="false">
+    </label>
+
+    <div class="actions">
+      <button class="btn" id="save">保存</button>
+      <button class="btn ghost" id="test">测试连接</button>
+      <span class="status" id="status"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>什么时候会用到它</h2>
+    <p class="desc">
+      不用你决定。程序每次读页面时先自己试本地识别：读出了表格就走本地，一条都不联网；
+      只有在卡片 / 列表这类本地读不出来的页面上，才自动把当前屏幕的截图交给这个接口，
+      结果标成「视觉识别·需复核」再进预览。填好下面三项就不用管了。
+    </p>
+  </div>
+
+  <div class="note">
+    <b>有一点要说清楚：</b>自动触发时会把<b>当前屏幕可见区域的截图</b>发给模型服务商。
+    截图里可能有公司名、金额、客户信息。表格核对链路本身仍然全在本地跑，但这一步是真的联网、真的外发图片。
+    涉密页面请把下面的 Key 清空——清空后它一次都不会联网。
+  </div>
+</div>
+<script src="options.js"></script>
+</body>
+</html>

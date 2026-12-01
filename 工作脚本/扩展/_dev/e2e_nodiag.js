@@ -103,7 +103,8 @@ async function injectAll(p) {
       };
     })()`);
     ok(!st.noHost && st.panel, "面板已挂载", st);
-    ok(st.ver === "v0.9.0", "版本号正常显示", st.ver);
+    const mfVer = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8")).version;
+    ok(st.ver === "v" + mfVer, "面板版本号与 manifest 一致", { panel: st.ver, manifest: mfVer });
     ok(!/AI 诊断/.test(st.txt || ""), "界面里找不到「AI 诊断」字样");
     ok(!/本地可解释模型/.test(st.txt || ""), "界面里找不到「本地可解释模型」字样");
     p.close();

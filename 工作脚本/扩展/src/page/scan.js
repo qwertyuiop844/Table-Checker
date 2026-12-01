@@ -183,10 +183,68 @@
     return parts.filter((p) => p.slots.some((i) => slots[i] !== false)).map((p) => p.v);
   }
 
+  /**
+   * 表头在**另一张表**里。
+   *
+   * 固定表头组件（vxe-table / el-table / antd Table）把表头和表体渲染成
+   * 两个独立的 <table>：
+   *
+   *   div.vxe-table--main-wrapper
+   *     div.vxe-table--header-wrapper > table.vxe-table--header > thead   ← 表头
+   *     div.vxe-table--body-wrapper   > table.vxe-table--body            ← 表体
+   *
+   * 在表体那个 table 里找 <thead> 永远找不到，于是 `trs[0]`（第一条数据）
+   * 被当成了表头——列名变成 `Props / 参数 / string`，整张表的列全废。
+   *
+   * 这里向上找"装着不止一张表的祖先"，把兄弟表的 thead 借过来当表头。
+   */
+  /**
+   * 表头缓存：同一个 <table> 元素第一次读到真表头就记住，后面哪一屏没读到就沿用。
+   *
+   * 为什么必须有：固定表头的组件（vxe-table / el-table / antd）在滚动时会重绘，
+   * 有那么几屏 header 表正好在重建，读不到。此时退回"把第一条数据当表头"，
+   * 列名就变成「name / 按钮名称 / string」，整屏数据全错位——
+   * 而且它不会报错，只会安安静静地把错误的列名当成新表头。
+   * 表头对同一张表是恒定的，记住一次就够了，比每屏重新猜可靠得多。
+   */
+  const headCache = new WeakMap();
+
+  /** 一行看起来像不像表头：至少两个非空格，且不是一堆数字 */
+  function headerLooksReal(cells) {
+    const vals = cells.map((c) => String(c == null ? "" : c).trim()).filter(Boolean);
+    if (vals.length < 2) return false;
+    const num = vals.filter((v) => /^[-+]?[\d,]+(?:\.\d+)?%?$/.test(v)).length;
+    return num / vals.length < 0.5;
+  }
+
+  function headRowFromSibling(table) {
+    let node = table.parentElement;
+    for (let k = 0; k < 4 && node; k++, node = node.parentElement) {
+      let tables = [];
+      try {
+        tables = Array.from(node.querySelectorAll("table"));
+      } catch (_) {
+        tables = [];
+      }
+      if (tables.length < 2) continue;
+      for (const t2 of tables) {
+        if (t2 === table) continue;
+        if (t2.contains && t2.contains(table)) continue; // 是祖先，不是兄弟
+        const th = t2.tHead || (t2.querySelector ? t2.querySelector("thead") : null);
+        if (!th || !th.rows || !th.rows.length) continue;
+        const cells = cellsOfRow(th.rows[th.rows.length - 1], MAX_CELLS_PER_ROW);
+        if (cells.length >= 2) return cells.map((c) => c.v);
+      }
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------------ 取行
   /** 从 <table> 取行。用 .rows 只拿自己的行，避免嵌套表格重复 */
   function rowsFromTable(table, maxCells, opts) {
-    const clip = !(opts && opts.clip === false);
+    const o = opts || {};
+    const noHead = o.noHeader === true;
+    const clip = !(o.clip === false);
     const box = clip ? clipBoxOf(table) : null;
     const cap = maxCells || MAX_CELLS_PER_ROW;
     const trs = [];
@@ -196,27 +254,135 @@
     }
     if (!trs.length) return [];
 
-    const headTr = trs.find(isHeadRow) || trs[0];
-    const slots = clip ? visibleSlots(headTr, cap, box) : null;
+    let headTr = null;
+    let borrowed = null;
+    let headless = false;
+    if (!noHead) {
+      headTr = trs.find(isHeadRow);
+      if (headTr) {
+        // 真表头（<thead> 里的）—— 记下来给后面那些读不到表头的屏用
+        const hc = cellsOfRow(headTr, cap).map((c) => c.v);
+        if (headerLooksReal(hc)) headCache.set(table, hc);
+      } else {
+        borrowed = headRowFromSibling(table) || headCache.get(table) || null;
+        if (borrowed) headCache.set(table, borrowed);
+        if (!borrowed) {
+          const guess = cellsOfRow(trs[0], cap).map((c) => c.v);
+          if (headerLooksReal(guess)) {
+            headTr = trs[0];
+            headCache.set(table, guess);
+          } else {
+            // 认不出表头，也不硬把第一行数据当列名（那会把整屏列名变成数据值）。
+            // 但行还是照常返回：左右拆开的宽表就是这种"没人有表头"的形态，
+            // 它的表头要靠拼合后的第一行（「科目\年度」+ 日期）补出来。
+            headless = true;
+          }
+        }
+      }
+    }
+
+    // 宽表不裁列。
+    // 表体宽度远超可见区时（同花顺财务表 85 列、10711px，屏幕上只有 9 列），
+    // 按视口裁列意味着用户要横向滑十几次才能采全，而且每次只多几列。
+    // 左右滑动不是翻页，数据本来就全在 DOM 里，直接读完整。
+    // 行仍然按视口裁——虚拟列表滚过去的行是真的没了，必须靠滚动补。
+    let wide = false;
+    if (box && table.getBoundingClientRect) {
+      try {
+        wide = table.getBoundingClientRect().width > (box.right - box.left) * 1.6;
+      } catch (_) {
+        wide = false;
+      }
+    }
+    const slots = clip && !wide && headTr ? visibleSlots(headTr, cap, box) : null;
 
     const rows = [];
+    // 与 rows 一一对应的"行身份证"：组件给的行 id。虚拟列表只渲染可视行，
+    // 滚动时行号从 1 重来，靠行号认人就会把同一行当成好几条，越滚条数越多。
+    const anchors = [];
     let offscreen = 0;
+    if (borrowed) {
+      rows.push(borrowed); // 借来的表头放在第 0 行，下游按"首行是表头"处理
+      anchors.push("");
+    }
     for (let i = 0; i < trs.length && rows.length < MAX_ROWS; i++) {
       const tr = trs[i];
-      const head = tr === headTr || isHeadRow(tr);
+      const head = !headless && (tr === headTr || isHeadRow(tr));
       if (clip && !head && !rectOnScreen(tr, box)) {
         offscreen++;
         continue;
       }
       const cells = clipParts(cellsOfRow(tr, cap), slots);
-      if (cells.length) rows.push(cells);
+      if (cells.length) {
+        rows.push(cells);
+        anchors.push(anchorOf(tr));
+      }
+    }
+    // 行内重复的版本徽标先清掉，否则会跟"兼容性"那一列重复，报成字段不符
+    for (let i = 0; i < rows.length; i++) {
+      if (i === 0 && borrowed) continue; // 借来的表头不动
+      rows[i] = stripRepeatedBadge(rows[i]);
     }
     // 给上层报"这一屏之外还有多少行"，用于提示用户继续滚
     rows.offscreen = offscreen;
+    rows.anchors = anchors;
+    if (headless) rows.noHeader = true;
     return rows;
   }
 
+  /**
+   * 取一行的稳定标识。
+   *
+   * vxe 的 `<tr rowid="13926">`、antd 的 `data-row-key`、el-table 的 `data-id`……
+   * 有就拿来当身份，这样滚回去重扫同一行不会被当成新记录。
+   * 都没有就返回空串，退回老办法（路径 + 页号 + 行号）。
+   */
+  function anchorOf(tr) {
+    if (!tr || !tr.getAttribute) return "";
+    const names = ["rowid", "data-rowid", "data-row-key", "data-key", "data-id", "data-uid"];
+    for (const n of names) {
+      const v = tr.getAttribute(n);
+      if (v != null && String(v).trim()) return String(v).trim();
+    }
+    if (tr.id) return "#" + tr.id;
+    return "";
+  }
+
   /** 从一组"行元素"里取行（div 表格：每行是一个 div） */
+  // ------------------------------------------- 行内的"重复内容"
+  /**
+   * 有的组件把同一件事显示两遍：属性格子里粘一个 `vxe-table@3.15.41` 的小标，
+   * 同一行的「兼容性」格子又单独写着 `vxe-table@3.15.41`。
+   * 直接取 innerText 会得到 `import-optionsvxe-table@3.15.41`，
+   * 跟台账里的 `import-options` 一比就是"字段不符"——纯噪声。
+   *
+   * 规矩：只有当被粘上去的那段**本身就是一个版本号**（另一格已经单独写了它）时才切掉。
+   * 不做通用的"包含就删"，否则 `ABC-1234` 会被另一格的 `1234` 咬掉半截。
+   */
+  const VER_TOKEN = /(?:^|\s)([A-Za-z][\w.-]*@\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+)$/;
+
+  function stripRepeatedBadge(cells) {
+    const texts = cells.map((c) => String(c == null ? "" : c));
+    let changed = false;
+    for (let i = 0; i < texts.length; i++) {
+      const a = texts[i].trim();
+      if (!a || !/\d/.test(a)) continue;
+      for (let j = 0; j < texts.length; j++) {
+        if (i === j) continue;
+        const b = texts[j].trim();
+        if (b.length < 4 || !/\d/.test(b)) continue;
+        if (a === b || a.length - b.length < 2) continue;
+        if (!a.endsWith(b)) continue;
+        if (!VER_TOKEN.test(b)) continue;
+        texts[i] = a.slice(0, a.length - b.length).trim();
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return cells;
+    return cells.map((c, i) => (texts[i] === String(c == null ? "" : c) ? c : texts[i]));
+  }
+
   function rowsFromElements(rowEls, opts) {
     const clip = !(opts && opts.clip === false);
     const list = (rowEls || []).filter(hasBox);
@@ -240,7 +406,7 @@
         parts.push({ v: cellTextOf(kids[c]), slots: [c] });
       }
       const cells = clipParts(parts, slots);
-      if (cells.length >= 2) rows.push(cells);
+      if (cells.length >= 2) rows.push(stripRepeatedBadge(cells));
     }
     rows.offscreen = offscreen;
     return rows;
@@ -326,7 +492,12 @@
     for (const it of sorted) {
       // 同一块内容被渲染了两遍（固定在顶 / 滚动区各一份），跳过重复的
       if (kept.some((r) => hOverlapRatio(r, it.rect) >= 0.6)) continue;
-      const rows = rowsFromTable(it.el, MAX_CELLS_WIDE);
+      // 拼合必须整块读：左右两半靠行数对齐，一旦按视口裁行，
+      // 两边的行数就不一样了（左半 26 行、右半只剩 22 行可见），直接拼不上。
+      // 这里也不要"识别表头"：左半那张只有一列的科目表根本没有 thead，
+      // 识别不出来就会把第一行科目当表头剔掉，两边行数立刻差一行、拼不上。
+      // 左半第一行本来就是「科目\年度」这个角格，和右半的日期表头正好同一行。
+      const rows = rowsFromTable(it.el, MAX_CELLS_WIDE, { clip: false, noHeader: true });
       if (!rows.length) continue;
       if (!out) {
         out = rows.map((r) => r.slice());
@@ -408,11 +579,27 @@
     for (const t of tables) {
       let rows = rowsFromTable(t);
       let stitched = false;
-      if (rows.length >= 2 && looksLikeValueOnly(rows)) {
-        const merged = stitchSplitTables(t);
-        if (stitchedIsBetter(rows, merged)) {
-          rows = merged;
-          stitched = true;
+      if (rows.length >= 2) {
+        let tryStitch = looksLikeValueOnly(rows);
+        if (!tryStitch) {
+          // 「左固定列 + 右滚动区」：被拆开的表通常只占所在区域左侧一小条，
+          // 右边一大片是另一张表。只看"首列是不是数字"会漏掉左边那半
+          // （同花顺左半张全是科目名，怎么会是数值），所以这里再按几何补一刀。
+          try {
+            const rw = t.getBoundingClientRect().width;
+            const b = clipBoxOf(t);
+            const avail = b.right - b.left;
+            tryStitch = rw > 40 && avail > 0 && rw < avail * 0.6;
+          } catch (_) {
+            tryStitch = false;
+          }
+        }
+        if (tryStitch) {
+          const merged = stitchSplitTables(t);
+          if (stitchedIsBetter(rows, merged)) {
+            rows = merged;
+            stitched = true;
+          }
         }
       }
       if (rows.length >= 2) out.push({ kind: "table", el: t, rows, stitched });
@@ -451,6 +638,9 @@
             detector: b.detector,
             el: b.el,
             rows: b.rows,
+            // 卡片/键值这类结构的第一行是探测器自己拼的列名，
+            // 交给下游当"表头已经确定"用，别再让它按内容去猜（会猜错到某张卡片上）
+            hasHeader: Boolean(b.hasHeader),
             conf: b.conf || 0.6,
             region: b.region || "",
             expected: b.expected || b.rowCount || b.cardCount || 0,
@@ -646,11 +836,21 @@
         // 宽表横滑之后，屏幕里换成了另外几列，列名自然对不上上一屏——
         // 这时按"列名相似度"判断会把它当成"换了张表"，直接不采。
         // 只要还有一列同名（通常是固定的编号列），就认它。
-        const names = candidateHeaderNames(hit) || [];
-        const shared = names.filter((n) => {
+        //
+        // 两套候选名字都要看：
+        //   candidateHeaderNames 是自动检测的结果，可能被表体里那行
+        //   "看起来像表头的示例值"带偏；rows[0] 是这一屏物理上的第一行
+        //   （从兄弟表借来的表头就放在这里）。取吻合度高的那个，别让误判
+        //   把同一张表判成"换了表"。
+        const sharedOf = (list) => (list || []).filter((n) => {
           const t = String(n == null ? "" : n).trim();
           return t && (preferHeaders || []).some((p) => String(p == null ? "" : p).trim() === t);
         }).length;
+        const autoNames = candidateHeaderNames(hit) || [];
+        const firstRow = ((hit.rows || [])[0] || []).map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+        // 哪一组跟上一屏锁定的表头更像，就用哪一组
+        const names = sharedOf(firstRow) > sharedOf(autoNames) ? firstRow : autoNames;
+        const shared = sharedOf(names);
         if (scoreRows(hit.rows) >= 12 && (!preferHeaders || preferHeaders.length < 2 || aff >= 0.6 || shared >= 1)) {
           return { cand: hit, score: scoreRows(hit.rows), preferred: true, affinity: aff };
         }
@@ -668,6 +868,44 @@
       }
       if (best && bestAff >= 0.6 && scoreRows(best.rows) >= 12) {
         return { cand: best, score: scoreRows(best.rows), preferred: true, affinity: bestAff };
+      }
+    }
+
+    /**
+     * 兜底：元素对不上，不代表换了表。
+     *
+     * vxe-table / el-table 这类组件在滚动时会**整个重建** <table> 节点，
+     * 老元素直接从 DOM 上摘掉。preferEl 指向的是一块已经不在文档里的节点，
+     * sameTableElement 永远 false；表头也确实还是原来那几个字，但
+     * 前后两次 collectCandidates 里根本没有这个元素，于是每一屏都判"找不到"——
+     * 用户看到的就是"读到一半突然识别不了了"，而且再也恢复不了。
+     *
+     * 判据改成看内容而不是看元素：让 pickBest 选当前最像数据表的那张，
+     * 只要它的表头跟上一屏锁定的表头**至少两列同名**（或亲和度过半），就认它。
+     * 真换了表的时候（比如滚到另一个组件的 API 表），列名对不上，照样拒绝。
+     */
+    const alt = pickBest(cands);
+    if (alt && alt.cand && preferHeaders && preferHeaders.length >= 2) {
+      const names2 = candidateHeaderNames(alt.cand);
+      const aff2 = headerAffinity(names2, preferHeaders);
+      const shared2 = (names2 || []).filter((n) => {
+        const t = String(n == null ? "" : n).trim().toLowerCase().replace(/\s+/g, "");
+        return t && (preferHeaders || []).some(
+          (p) => String(p == null ? "" : p).trim().toLowerCase().replace(/\s+/g, "") === t
+        );
+      }).length;
+      /**
+       * 列数也要对得上。
+       *
+       * 文档站一整页里常常有好几张表都用「属性 / 说明 / 类型」做列名
+       * （vxe 这种 API 文档就是每个示例一个表）。只比列名的话，
+       * 滚到示例区会把另一张表当成"刚才那张"接过来，采一堆不相干的行。
+       * 同一张表跨屏采集，列数一定是同一个数（表头锁定后就固定了）。
+       */
+      const altCols = (alt.cand.rows || []).reduce((m, r) => Math.max(m, r.length), 0);
+      const colsOk = Math.abs(altCols - preferHeaders.length) <= 1;
+      if (colsOk && (aff2 >= 0.6 || shared2 >= 3)) {
+        return { cand: alt.cand, score: alt.score, preferred: true, affinity: aff2, rebuilt: true };
       }
     }
     return null;
@@ -799,7 +1037,49 @@
     // 续表合并：列表被拆成上下两张表时，接上第二张，否则第二张的记录全丢
     const mergeInfo = mergeSameHeaderBlocks({ cand: Object.assign({}, picked.cand, { rows }) }, cands);
     if (mergeInfo.extra > 0) rows = mergeInfo.rows;
-    const parsed = ledgerCore.parseRows(rows, { source: "system", scanLimit: 10 });
+    /**
+     * 上一屏已经锁定过表头，而这一屏的第 0 行恰好还是它 —— 直接把 0 号行
+     * 指定成表头，别再让自动检测猜一遍。
+     *
+     * 不指定的话，表体里偶尔会混进一行"看起来更像表头的示例值"
+     * （vxe 的 `name | 按钮名称（支持开启国际化） | string | number`），
+     * 自动检测会选中它，列名整体变成屏幕上没有的东西，一屏全是「—」。
+     */
+    let hintIndex = -1;
+    // 卡片/键值这类结构的第一行本来就是列名，直接用，不要重新猜
+    if (picked.cand.hasHeader) hintIndex = 0;
+    if (o.preferHeaders && o.preferHeaders.length >= 2 && rows[0] && rows[0].length) {
+      if (headerAffinity(rows[0], o.preferHeaders) >= 0.8) hintIndex = 0;
+    }
+    const parsed = ledgerCore.parseRows(rows, {
+      source: "system",
+      scanLimit: 10,
+      headerIndex: hintIndex,
+      hintReason: hintIndex >= 0 && picked.cand.hasHeader ? "detector" : "",
+    });
+
+    /**
+     * 把"行身份证"发到 order 上。
+     *
+     * parseRows 会跳过表头、空行、合计行，所以不能按下标硬对——按内容顺序往下找，
+     * 找到第一个对得上的行就配上，同时把游标往后推，重复内容也能一个个对上。
+     * 拼过表 / 补过表头时行数已经变了，对不上就整体放弃，退回行号认身份。
+     */
+    const anchors = rows.anchors;
+    if (Array.isArray(anchors) && anchors.length === rows.length && anchors.some(Boolean)) {
+      const keyOf = (a) => (a || []).map((x) => String(x == null ? "" : x).trim()).join("\u001f");
+      let cursor = 0;
+      for (const od of parsed.orders) {
+        const k = keyOf(od.cells || []);
+        for (let i = cursor; i < rows.length; i++) {
+          if (keyOf(rows[i]) === k) {
+            od.anchor = anchors[i] || "";
+            cursor = i + 1;
+            break;
+          }
+        }
+      }
+    }
     const warnings = parsed.warnings.slice();
     if (mergeInfo.extra > 0) {
       warnings.push(

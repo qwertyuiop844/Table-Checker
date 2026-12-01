@@ -44,6 +44,15 @@
     return s.replace(/^[\s。．.，,；;：:、]+|[\s。．.，,；;：:、]+$/g, "");
   }
 
+  /** 抠出版本号：`vxe-table@3.15.41` / `v1.2.3` / `3.15.41` 都返回 `3.15.41`。
+   *  整串必须就是一个版本号，避免把「1.5台」和「1.5个」误判成同一个版本。 */
+  function semverOf(s) {
+    const t = String(s == null ? "" : s).trim();
+    const m = t.match(/^(?:[A-Za-z][\w.-]*@)?v?(\d+)\.(\d+)(?:\.(\d+))?$/);
+    if (!m) return "";
+    return `${+m[1]}.${+m[2]}.${m[3] == null ? "" : +m[3]}`;
+  }
+
   /**
    * 值归一化（用于比较和生成匹配键）。
    * @param {string} v
@@ -78,7 +87,18 @@
     }
 
     // 文本
-    return trimPunct(nfkc(raw).replace(/[\s\u3000]+/g, " ")).trim().toUpperCase();
+    // 间隔号统一：`·`(U+00B7)、`・`(U+30FB)、`•`、`‧` 看着一样，中文名里混用极常见
+    // （「[美] 范妮·弗拉格」和「[美] 范妮・弗拉格」就是同一本书）。
+    // 同理破折号、引号的各种写法也统一掉，否则整列都会报"字段不符"。
+    let unified = nfkc(raw)
+      .replace(/[・•‧∙⋅﹒]/g, "·")
+      .replace(/[‐‑‒–—―]/g, "-");
+    // 中文里空格基本只是排版：「[俄]陀思妥耶夫斯基」和「[俄] 陀思妥耶夫斯基」是同一件事。
+    // 含汉字的串直接去掉所有空白再比；纯英文/代码仍保留词间空格（"New York" ≠ "NewYork"）。
+    unified = /[\u4e00-\u9fa5]/.test(unified)
+      ? unified.replace(/[\s\u3000]+/g, "")
+      : unified.replace(/[\s\u3000]+/g, " ");
+    return trimPunct(unified).trim().toUpperCase();
   }
 
   function digits(s) {
@@ -108,10 +128,19 @@
    * @returns {{equal, how, sim, needReview, note}}
    *   how: exact / status / number / date / phone / code / text / fuzzy / one_empty
    */
+  /**
+   * 台账里常拿「—」「-」「/」占位表示"没有这一项"。它和空单元格是一回事，
+   * 不能因为那边写了根横线就报一条"网页空、台账有值"。
+   * 只认纯符号占位，不认"无""暂无"这种可能是真值的词。
+   */
+  const PLACEHOLDER = /^(?:[-—–―~/／\\]+|n\/?a|N\/?A|null|NULL)$/;
+
   function compare(a, b, type, opts) {
     const o = opts || {};
-    const A = text(a).trim();
-    const B = text(b).trim();
+    let A = text(a).trim();
+    let B = text(b).trim();
+    if (A && PLACEHOLDER.test(A)) A = "";
+    if (B && PLACEHOLDER.test(B)) B = "";
 
     if (!A && !B) return { equal: true, how: "both_empty", sim: 1, needReview: false, note: "" };
     if (!A || !B) {
@@ -127,6 +156,27 @@
 
     const na = normValue(A, type);
     const nb = normValue(B, type);
+
+    /**
+     * 版本号：网页上常写成 `vxe-table@3.15.41`，台账里只记 `3.15.41`。
+     * 这属于同一件事的两种写法，不是错。只有两边都能抠出版本号、且号码相同才算，
+     * 一边是 "3.15.41" 一边是 "3.16.18" 仍然会老老实实报出来。
+     */
+    if (na !== nb) {
+      const va = semverOf(A);
+      const vb = semverOf(B);
+      if (va && vb && va === vb) {
+        return {
+          equal: true,
+          how: "version",
+          sim: 1,
+          needReview: false,
+          formatOnly: true,
+          note: "版本号相同，只是带不带前缀的差别",
+        };
+      }
+    }
+
     if (na === nb) {
       // 归一化之后相等，但原文不一样：多半只是写法不同（18.50% 与 18.5）。
       // 判一致，同时留个记号，界面把这些归并成一条提示。

@@ -151,6 +151,10 @@
     if (!o.skipCard && GD.extractCard) {
       found.push(...timed("card", () => GD.extractCard.detect(doc)));
     }
+    // 没有冒号的卡片列表（豆瓣图书那种：标题 + 斜杠元信息 + 评分 + 人数 + 价格）
+    if (!o.skipCards && GD.extractCards) {
+      found.push(...timed("cards", () => GD.extractCards.detect(doc)));
+    }
     if (!o.skipGrid) found.push(...timed("grid", () => {
       const g = detectGrid(doc);
       return g ? [g] : [];

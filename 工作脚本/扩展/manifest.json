@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "表格核对助手",
-  "version": "0.10.0",
-  "description": "采集网页上的表格、卡片、键值信息，先在预览里确认、修改、补录，再与你自己的 Excel 逐条比对。支持多工作表、字段映射、金额/日期/编号规则与差异证据。全程本地运行，不联网、不改页面。",
+  "version": "0.14.0",
+  "description": "采集网页上的表格、卡片、键值信息，先在预览里确认、修改、补录，再与你自己的 Excel 逐条比对。卡片列表（招聘需求、商品、图书）按每张卡片的结构认字段：公司名、薪资、标题、截止时间、感兴趣/浏览人数、简介；认不出名字的数字列可以在预览里点列名改掉。长列表可一键「自动读全表」按屏滚到底。表格与普通页面全程本地运行；卡片类页面本地读不出来时才调用视觉大模型（需在选项里填 Key，清空 Key 即完全不联网）。",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
@@ -15,8 +15,15 @@
     "scripting",
     "storage"
   ],
+  "host_permissions": [
+    "https://open.bigmodel.cn/*"
+  ],
   "background": {
     "service_worker": "src/background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "action": {
     "default_title": "表格核对助手：点一下读取当前页面的表格",

@@ -237,7 +237,10 @@ const SHAPE = `(() => {
   });
   await sleep(300);
   const r2 = await ev(p, `(() => { const b = ${boxSel}; const r = b.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; })()`);
-  ok(Math.abs(r2.l - (r1.l - 120)) <= 8, `横向跟着鼠标走了（${r1.l} → ${r2.l}）`, { r1, r2 });
+  // 浮层几乎占满窗口宽度，左边只剩几十像素，往左拖会被夹在 0 —— 那是对的。
+  // 所以期望值取"夹紧后的位置"，否则这条断言测的是窗口宽度，不是拖动。
+  const expL = Math.max(0, r1.l - 120);
+  ok(Math.abs(r2.l - expL) <= 8, `横向跟着鼠标走（${r1.l} → ${r2.l}，夹到 ${expL}）`, { r1, r2 });
   ok(Math.abs(r2.t - (r1.t + 70)) <= 8, `纵向跟着鼠标走了（${r1.t} → ${r2.t}）`, { r1, r2 });
   ok(r2.w === r1.w && r2.h === r1.h, "拖动没有改变浮层大小", { r1, r2 });
 

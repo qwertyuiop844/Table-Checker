@@ -97,12 +97,18 @@
     const keyPairs = keyFields.map(pairOf);
     const comparePairs = cmpFields.map(pairOf);
 
-    const mt = GD.match.run({
-      system,
-      ledger,
-      keyPairs,
-      comparePairs,
-    });
+    const mt = mapping.keyMode === "content" || !keyPairs.length
+      ? GD.match.runContent({
+          system,
+          ledger,
+          comparePairs,
+        })
+      : GD.match.run({
+          system,
+          ledger,
+          keyPairs,
+          comparePairs,
+        });
 
     const built = GD.diff.build({
       match: mt,

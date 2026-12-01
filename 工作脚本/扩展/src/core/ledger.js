@@ -32,6 +32,10 @@
     subject: [
       "事项", "诉求", "内容", "标题", "诉求内容", "反映内容", "问题描述", "工单标题",
       "名称", "项目", "项目名称", "摘要", "描述", "说明", "备注",
+      // 非工单场景：卡片列表里"标题"叫什么，两边得能认成同一件事
+      "书名", "作品名", "商品名", "商品名称", "课程名", "文件名", "产品名", "歌曲名", "影片名",
+      // 招聘/需求卡片：网页上叫「标题」，台账里叫「岗位名」
+      "岗位名", "岗位名称", "岗位", "职位", "职位名称", "招聘岗位", "岗位需求", "需求名称",
       "subject", "title", "content", "name", "desc",
     ],
     owner: [
@@ -80,11 +84,48 @@
    *   2. 只认出 1 个 → 看这行像不像表头（短文本多、下面有数据），像就用
    *   3. 一个都没认出 → 纯结构推断：找"短文本多 + 下一行也是多列"的那一行
    */
-  function detectHeaderRow(rows, scanLimit = 12) {
+  function detectHeaderRow(rows, scanLimit = 12, opts) {
+    const o = opts || {};
     const warnings = [];
     const cands = []; // 每行命中多少语义列名
 
     const limit = Math.min(rows.length, scanLimit);
+
+    /**
+     * 外部直接指定了表头行，就别再猜了。
+     *
+     * 场景：vxe / el-table 的表格在滚动之后，表体里会混进一行
+     * `name | 按钮名称（支持开启国际化） | string | number` 这样的示例值。
+     * 自动检测会把它当成表头（它比真表头「属性 / 说明 / 类型」更像表头），
+     * 于是列名整体错位成屏幕上根本没有的东西，用户看到一屏「—」。
+     *
+     * 只在调用方**已经锁定过表头、并且当前首行与它吻合**时才会传这个参数，
+     * 不传则完全走原来的三层推断，行为不变。
+     */
+    if (Number.isInteger(o.hintIndex) && o.hintIndex >= 0 && o.hintIndex < limit) {
+      const hrow = rows[o.hintIndex] || [];
+      const hHits = {};
+      const hTexts = {};
+      for (let ci = 0; ci < hrow.length; ci++) {
+        const cell = String(hrow[ci] == null ? "" : hrow[ci]).trim();
+        if (!cell) continue;
+        for (const logical of FIELDS) {
+          if (hHits[logical] !== undefined) continue;
+          if (nz.matchAlias(cell, ALIASES[logical]) !== null) {
+            hHits[logical] = ci;
+            hTexts[logical] = cell;
+            break;
+          }
+        }
+      }
+      warnings.push(
+        o.hintReason === "detector"
+          ? "表头按这一页的结构直接取的第一行（卡片/键值这类，第一行就是列名）"
+          : "用的是上一屏锁定过的表头（同一张表，列名按上一屏来）"
+      );
+      return finish(o.hintIndex, hHits, hTexts, rows, warnings);
+    }
+
     for (let i = 0; i < limit; i++) {
       const row = rows[i] || [];
       const hits = {};
@@ -417,12 +458,38 @@
     }
     if (!stats.length) return null;
 
+    /**
+     * 这一列像不像"名称"（书名/标题/姓名/属性…）。
+     *
+     * 为什么要单独给分：豆瓣那种卡片列表里，标题会有两条同名（同一本书两个版本），
+     * 唯一率 0.95；而「评价人数」每行都不同，唯一率 1.0 —— 只按唯一率排序，
+     * 主键就落到评价人数上，预览里整列编号变成 1024、9852 这种数字，
+     * 而且评价人数每天都在变，"同一条记录"的身份也跟着变，跨页就会重复。
+     */
+    const NAME_HINT = /(名称|标题|书名|姓名|品名|项目|属性|参数|事件|方法|name|title)$/i;
+
     const candidates = stats
-      .filter((s) => s.fillRate >= 0.5 && s.avgLen > 0 && s.avgLen <= 40)
+      .filter(
+        (s) =>
+          s.fillRate >= 0.5 &&
+          s.avgLen > 0 &&
+          // 名称类列本来就长（"书名 / 原名 / 港译 [可播放]"），
+          // 拿 40 字卡它会把它排除掉，主键就跑到"价格""评价人数"上去，跨页全对不上
+          (s.avgLen <= 40 || (s.name && NAME_HINT.test(String(s.name).trim()) && s.avgLen <= 120))
+      )
       .map((s) => ({ index: s.ci, name: s.name, uniqueRate: Number(s.uniqueRate.toFixed(2)) }))
       .slice(0, 20);
 
-    const score = (s) => (looksLikeKeyName(s.name) ? 3 : 0) + s.uniqueRate * 2 + s.fillRate;
+    const looksLikeNameColumn = (s) =>
+      Boolean(s && s.name && NAME_HINT.test(String(s.name).trim())) && s.numRate <= 0.3;
+
+    const score = (s) =>
+      (looksLikeKeyName(s.name) ? 3 : 0) +
+      // 名称类只在"几乎每行都不同"时才加分，避免把唯一率只有 0.6 的名称
+      // 顶掉真正唯一的编码列
+      (looksLikeNameColumn(s) && s.uniqueRate >= 0.9 ? 1.5 : 0) +
+      s.uniqueRate * 2 +
+      s.fillRate;
 
     const named = stats.filter(
       (s) => looksLikeKeyName(s.name) && s.uniqueRate >= 0.9 && s.fillRate >= 0.8
@@ -438,7 +505,11 @@
     }
 
     const uniq = stats.filter(
-      (s) => s.uniqueRate >= 0.95 && s.fillRate >= 0.9 && s.avgLen <= 40
+      (s) =>
+        s.uniqueRate >= 0.95 &&
+        s.fillRate >= 0.9 &&
+        // 同 candidates：名称类列允许更长，否则豆瓣的「标题」进不了候选
+        (s.avgLen <= 40 || (looksLikeNameColumn(s) && s.avgLen <= 120))
     );
     if (uniq.length) {
       const best = uniq.sort((a, b) => score(b) - score(a))[0];
@@ -593,7 +664,10 @@
     const scanLimit = o.scanLimit || 12;
 
     const warnings = [];
-    const head = detectHeaderRow(rows, scanLimit);
+    // 调用方已经锁定表头时（rows.headerHint >= 0），按那一行来，不再自动猜
+    const head = Number.isInteger(o.headerIndex) && o.headerIndex >= 0
+      ? detectHeaderRow(rows, scanLimit, { hintIndex: o.headerIndex, hintReason: o.hintReason })
+      : detectHeaderRow(rows, scanLimit);
     warnings.push(...head.warnings);
 
     const columns = head.columns;

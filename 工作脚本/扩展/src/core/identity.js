@@ -54,17 +54,27 @@
    *
    * 同一个编号在同一屏出现两次是合法的两条记录（同客户多笔），
    * 所以编号后面还带一个"本屏第几次出现"的序号。
+   *
+   * v2：组件给了行 id（vxe 的 rowid、antd 的 data-row-key 等）时优先用它。
+   *   虚拟列表会把行号和内容一起搬走，只有行 id 是"这一行还是这一行"的凭据。
+   *   没有行 id 时才退回编号 / 位置。
    */
   function assignRids(list, ctx) {
     ctx = ctx || {};
     const base = [ctx.source || "system", ctx.path || "", Number(ctx.page) || 1].join("\u0001");
     const used = new Set();
     const seenId = new Map();
+    const seenAnchor = new Map();
     (list || []).forEach((r, i) => {
       if (!r) return;
+      const anchor = (r.origin && String(r.origin.anchor == null ? "" : r.origin.anchor).trim()) || "";
       const rawId = (r.id && String(r.id.raw == null ? "" : r.id.raw).trim()) || "";
       let id;
-      if (rawId) {
+      if (anchor) {
+        const n = seenAnchor.get(anchor) || 0;
+        seenAnchor.set(anchor, n + 1);
+        id = rid([ctx.source || "system", "a", ctx.path || "", anchor, n]);
+      } else if (rawId) {
         const n = seenId.get(rawId) || 0;
         seenId.set(rawId, n + 1);
         id = rid([ctx.source || "system", "id", rawId, n]);

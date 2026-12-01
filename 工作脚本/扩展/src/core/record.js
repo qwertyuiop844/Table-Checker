@@ -69,6 +69,9 @@
       row: Number(o.row) || 0,
       url: o.url || "",
       at: Number(o.at) || 0,
+      // 组件给的行 id（vxe 的 rowid 等）。虚拟列表滚动时靠它判"还是同一行"，
+      // 丢了它就只能按行号认人，越滚条数越多。
+      anchor: o.anchor == null ? "" : String(o.anchor),
     };
   }
 
@@ -112,6 +115,7 @@
       row: (o.row === undefined || o.row === null) ? (Number(order.rowIndex) || 0) : o.row,
       url: o.url,
       at: o.at,
+      anchor: o.anchor,
     });
 
     return {
@@ -157,7 +161,7 @@
         review: opts.review,
         state: opts.state,
         seq: i + 1,
-        origin: Object.assign({}, origin, { row }),
+        origin: Object.assign({}, origin, { row, anchor: (o && o.anchor) || "" }),
       });
     });
   }
@@ -175,6 +179,8 @@
       source: origin.source || "system",
       confidence: typeof udr.conf === "number" ? udr.conf : 1,
     };
+    // 行的稳定标识要跟着走：预览里改一条、存档再读回来，身份不能变
+    if (origin.anchor) out.anchor = origin.anchor;
     const extras = udr.extras || {};
     for (const k of EXTRA_FIELDS) if (extras[k] !== undefined) out[k] = extras[k];
     return out;

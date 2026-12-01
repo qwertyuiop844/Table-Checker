@@ -30,6 +30,7 @@
     kv: "键值区",
     form: "表单",
     manual: "手工补录",
+    vision: "视觉识别",
   };
 
   const CSS = `
@@ -127,6 +128,31 @@
       display: flex; align-items: center; gap: 8px; padding: 10px 16px 8px; flex: none;
       border-bottom: 1px solid var(--line);
     }
+    /* 「显示识别信息」开关：来源/识别/置信度这三列不是页面上的数据，默认不显示 */
+    .metatog {
+      display: flex; align-items: center; gap: 4px; font-size: 12px;
+      color: var(--muted); cursor: pointer; flex: none; white-space: nowrap;
+    }
+    .metatog input { margin: 0; cursor: pointer; }
+
+    /* 列头：名字 + 删这一列的 ×（鼠标移上去才出现，平时不干扰阅读） */
+    .hcell { display: flex; align-items: center; gap: 2px; }
+    .hcell .hn {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
+      cursor: text; border-radius: 3px; padding: 0 2px;
+    }
+    .hcell .hn:hover { background: var(--brand-weak); color: #14508c; }
+    .hcell input.rename {
+      width: 100%; min-width: 0; height: 20px; font-size: 12px; padding: 0 3px;
+      border: 1px solid var(--brand); border-radius: 4px; background: #fff; color: #1f2329;
+    }
+    .hcell .colx {
+      flex: none; width: 16px; height: 16px; line-height: 1; padding: 0;
+      border: 0; border-radius: 4px; background: transparent; color: var(--faint);
+      font-size: 14px; cursor: pointer; opacity: 0;
+    }
+    th:hover .hcell .colx { opacity: 1; }
+    .hcell .colx:hover { background: var(--danger-weak); color: var(--danger); }
     .tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
     .tab {
       border: 1px solid transparent; background: transparent; border-radius: 14px;
@@ -189,10 +215,13 @@
     .conf.high { color: var(--muted); }
 
     .badges { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+    /* 关掉「识别信息」时这些标记挪到操作列，需要在按钮上方留一点距离 */
+    .badges.inop { margin: 0 0 3px; }
     .bd { font-size: 10px; padding: 0 5px; border-radius: 3px; line-height: 16px; }
     .bd.edit { background: #e8f3ff; color: #14508c; }
     .bd.manual { background: var(--ok-weak); color: var(--ok); }
     .bd.dup { background: var(--warn-weak); color: var(--warn); }
+    .bd.ai { background: #fdf0d5; color: #8a5300; }
     .bd.bad { background: var(--danger-weak); color: var(--danger); }
     .bd.del { background: #f2f3f5; color: var(--muted); }
 
@@ -385,7 +414,17 @@
     const search = el("input", "search");
     search.type = "search";
     search.placeholder = "搜内容 / 工单号";
-    tools.append(tabs, search);
+    const metaTog = el("label", "metatog");
+    const metaChk = document.createElement("input");
+    metaChk.type = "checkbox";
+    metaTog.append(metaChk, document.createTextNode("识别信息"));
+    metaTog.title =
+      "显示「来源 / 识别方式 / 置信度」三列。这三列不是页面上的数据，核对时也用不到，默认不显示。";
+    metaChk.addEventListener("change", () => {
+      showMeta = metaChk.checked;
+      renderTable();
+    });
+    tools.append(tabs, metaTog, search);
 
     // 表格
     const scroll = el("div", "scroll");
@@ -422,6 +461,9 @@
     let limit = PAGE_SIZE;
     let toastTimer = null;
     let open = false;
+    // 「来源 / 识别 / 置信度」这三列默认不显示：它们不是页面上的数据，
+    // 用户核对时只看表里的内容，多三列纯干扰（也是"屏幕上没有的指标"的来源）
+    let showMeta = false;
 
     function getState() {
       return h.getState ? h.getState() : null;
@@ -577,6 +619,35 @@
     }
 
     // ---------- 表头 ----------
+    /** 一行有几个格子：# + 数据列 +（来源/识别/置信度）+ 操作 */
+    function colCount(names) {
+      return names.length + 2 + (showMeta ? 3 : 0);
+    }
+
+    /** 列名就地编辑：Enter/失焦提交，Esc 取消 */
+    function startRename(cell, nameEl, oldName) {
+      if (cell.querySelector("input.rename")) return;
+      const input = el("input", "rename");
+      input.value = oldName;
+      cell.replaceChild(input, nameEl);
+      input.focus();
+      input.select();
+      let done = false;
+      const commit = (ok) => {
+        if (done) return;
+        done = true;
+        const v = String(input.value || "").trim();
+        if (ok && v && v !== oldName && h.onRenameColumn) h.onRenameColumn(oldName, v);
+        else renderTable();
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(true); }
+        else if (e.key === "Escape") { e.preventDefault(); commit(false); }
+      });
+      input.addEventListener("blur", () => commit(true));
+      input.addEventListener("click", (e) => e.stopPropagation());
+    }
+
     function renderHead(names) {
       thead.innerHTML = "";
       const tr = el("tr");
@@ -584,19 +655,43 @@
       th0.style.width = "38px";
       tr.appendChild(th0);
       for (const name of names) {
-        const th = el("th", null, name);
+        const th = el("th");
         th.style.width = "150px";
+        th.title = name;
+        const cell = el("div", "hcell");
+        const nameEl = el("span", "hn", name);
+        // 改列名：卡片页的数字列常常只有图标没有文字，程序只能先叫「数值 1」。
+        // 用户知道那是"浏览人数"，点一下表头改成台账里的叫法，配对就能对上。
+        nameEl.title = "点一下可以改列名（比如把「数值 1」改成「浏览人数」）";
+        nameEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          startRename(cell, nameEl, name);
+        });
+        cell.appendChild(nameEl);
+        // 删列：一列读错了（表头取错、或者是从别的页面串过来的），
+        // 用户自己就能把它去掉，不必等改代码
+        const x = el("button", "colx", "×");
+        x.title = `删掉「${name}」这一列（只影响这一列，其余列不动；重新采集也不会再加回来）`;
+        x.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (h.onDropColumn) h.onDropColumn(name);
+        });
+        cell.appendChild(x);
+        th.appendChild(cell);
         tr.appendChild(th);
       }
-      const thSrc = el("th", null, "来源");
-      thSrc.style.width = "76px";
-      const thHow = el("th", null, "识别");
-      thHow.style.width = "72px";
-      const thConf = el("th", null, "置信度");
-      thConf.style.width = "62px";
+      if (showMeta) {
+        const thSrc = el("th", null, "来源");
+        thSrc.style.width = "76px";
+        const thHow = el("th", null, "识别");
+        thHow.style.width = "72px";
+        const thConf = el("th", null, "置信度");
+        thConf.style.width = "62px";
+        tr.append(thSrc, thHow, thConf);
+      }
       const thOp = el("th", null, "");
-      thOp.style.width = "92px";
-      tr.append(thSrc, thHow, thConf, thOp);
+      thOp.style.width = showMeta ? "92px" : "108px";
+      tr.appendChild(thOp);
       thead.appendChild(tr);
     }
 
@@ -647,6 +742,9 @@
         if (rec.dup) list.push(["dup", "重复"]);
         if (rec.state === "manual") list.push(["manual", "补录"]);
         else if (rec.pinned) list.push(["edit", "已改"]);
+        // 视觉模型读出来的行永远带这个标：不是本地 DOM 抄的，
+        // 数字有没有被它"顺手改好看"人得自己看一眼
+        if (rec.origin && rec.origin.detector === "vision") list.push(["ai", "需复核"]);
       }
       if (!list.length) return null;
       const box = el("div", "badges");
@@ -751,34 +849,46 @@
 
       for (const name of names) tr.appendChild(valueCell(rec, name));
 
-      const tdSrc = el("td");
-      const src = el("div", "src");
-      if (rec.state === "manual") {
-        src.innerHTML = `<b>手工</b>`;
-      } else {
-        const p = (rec.origin && rec.origin.page) || 1;
-        src.innerHTML = `第 <b>${p}</b> 页`;
-        src.title = `${(rec.origin && rec.origin.url) || ""}\n${(rec.origin && rec.origin.path) || ""}`;
+      if (showMeta) {
+        const tdSrc = el("td");
+        const src = el("div", "src");
+        if (rec.state === "manual") {
+          src.innerHTML = `<b>手工</b>`;
+        } else {
+          const p = (rec.origin && rec.origin.page) || 1;
+          src.innerHTML = `第 <b>${p}</b> 页`;
+          src.title = `${(rec.origin && rec.origin.url) || ""}\n${(rec.origin && rec.origin.path) || ""}`;
+        }
+        tdSrc.appendChild(src);
+        if (rec.dup) tdSrc.appendChild(el("div", "src", "内容重复"));
+        tr.appendChild(tdSrc);
+
+        const tdHow = el("td");
+        const how = el("div", "src", detectorName(rec.origin && rec.origin.detector));
+        how.title = (rec.origin && rec.origin.region) || "";
+        tdHow.appendChild(how);
+        const bd = badgesOf(rec);
+        if (bd) tdHow.appendChild(bd);
+        tr.appendChild(tdHow);
+
+        const tdConf = el("td");
+        const c = el("div", "conf " + confClass(rec.conf), pct(rec.conf));
+        c.title = `这一条所在区域的识别把握：${pct(rec.conf)}`;
+        tdConf.appendChild(c);
+        tr.appendChild(tdConf);
       }
-      tdSrc.appendChild(src);
-      if (rec.dup) tdSrc.appendChild(el("div", "src", "内容重复"));
-      tr.appendChild(tdSrc);
 
-      const tdHow = el("td");
-      const how = el("div", "src", detectorName(rec.origin && rec.origin.detector));
-      how.title = (rec.origin && rec.origin.region) || "";
-      tdHow.appendChild(how);
-      const bd = badgesOf(rec);
-      if (bd) tdHow.appendChild(bd);
-      tr.appendChild(tdHow);
-
-      const tdConf = el("td");
-      const c = el("div", "conf " + confClass(rec.conf), pct(rec.conf));
-      c.title = `这一条所在区域的识别把握：${pct(rec.conf)}`;
-      tdConf.appendChild(c);
-      tr.appendChild(tdConf);
-
-      tr.appendChild(opCell(rec));
+      // 关掉「识别信息」时，把「待确认 / 重复 / 补录」这些标记挪到操作列上——
+      // 它们不是页面数据，但必须一直看得见，否则用户不知道哪几条要人看一眼
+      const tdOp = opCell(rec);
+      if (!showMeta) {
+        const bd = badgesOf(rec);
+        if (bd) {
+          bd.classList.add("inop");
+          tdOp.insertBefore(bd, tdOp.firstChild);
+        }
+      }
+      tr.appendChild(tdOp);
 
       tr.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
@@ -791,7 +901,7 @@
     }
 
     function detailRowFor(rec, names) {
-      return detailRow(rec, names.length + 5);
+      return detailRow(rec, colCount(names));
     }
 
     // ---------- 表格 ----------
@@ -806,7 +916,7 @@
       if (!rows.length) {
         const tr = el("tr");
         const td = el("td");
-        td.colSpan = names.length + 5;
+        td.colSpan = colCount(names);
         const empty = el("div", "empty");
         if (!pv || !pv.records.length) {
           empty.innerHTML = "还没有采集到记录。<br>关掉预览，在页面上点「采集本页」，或翻页让工具自动接着采。";

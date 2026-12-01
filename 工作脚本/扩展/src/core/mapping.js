@@ -40,8 +40,20 @@
     m.ledSig = ledgerSig(ledModel);
 
     const ledAll = ledModel.columns || [];
-    const ledBusiness = ledAll.filter((c) => c.name && c.type !== "empty" && c.kind === "business");
     const sysList = (sysCols || []).filter((c) => c && c.name);
+    const sysNameSet = new Set(sysList.map((c) => norm(c.name)));
+    /**
+     * 备注类列（说明 / 备注 / 描述）平时不参与比对 —— 它们多是自由填写的，
+     * 逐字比对只会刷出一堆措辞差异。
+     * 但**两边表头同名**时例外：接口文档、字段说明表里，「说明」就是正经的一列，
+     * 排掉它等于把最该比的一列扔了（vxe-table 的 API 表就是这样）。
+     */
+    const ledBusiness = ledAll.filter(
+      (c) =>
+        c.name &&
+        c.type !== "empty" &&
+        (c.kind === "business" || (c.kind === "note" && sysNameSet.has(norm(c.name))))
+    );
 
     // 不把"键列"排除在外：键列本身也要出现在映射里（用户要能看见、
     // 能换），只是它不参与内容比对。排除掉的话，界面上会看不到"按什么匹配"。
@@ -112,6 +124,24 @@
       keyField.isKey = true;
       keyField.enabled = false;
       keyField.how = keyField.how || "匹配键";
+      m.keyMode = "field";
+    } else {
+      /**
+       * 两边都没有"几乎每行都不同"的列 —— 接口文档表、字段说明表就是这样，
+       * 「属性」会以同一个名字在十几处出现。
+       * 这种情况不该逼用户去指定一列当编号（他指着哪一列都是错的），
+       * 改为**按整行内容比对**：内容完全一样的算同一条，内容只差一处的按字段差异报。
+       * 这样既不会凭空报几百条"漏录/忘删"，也能把真正改错的那个格指出来。
+       */
+      const cmp = m.fields.filter((f) => f.enabled && f.ledCi != null);
+      if (cmp.length >= 2) {
+        m.keyMode = "content";
+        m.warnings = (m.warnings || []).concat([
+          "两边的列名里没有哪一列能唯一标识一行，改为按整行内容比对",
+        ]);
+      } else {
+        m.keyMode = "field";
+      }
     }
 
     m.sysSig = sysSig(sysList);
@@ -202,8 +232,11 @@
     const warnings = [];
     const keys = keyFields(m);
 
-    if (!keys.length) {
+    if (!keys.length && m.keyMode !== "content") {
       errors.push("没有指定用来匹配记录的字段。至少选一列（编号）作匹配依据");
+    }
+    if (m.keyMode === "content") {
+      warnings.push("按整行内容比对：内容完全相同的行视为同一条，只差一处的按字段差异列出");
     }
     if (keyFields(m).some((f) => !f.ledName)) {
       errors.push("匹配字段在台账里没有对应的列");

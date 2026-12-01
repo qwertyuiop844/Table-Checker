@@ -199,6 +199,8 @@
         detector: "kv",
         el,
         rows,
+        // "标签 + 值" 的标签行是探测器自己拼的，下游不要再猜表头
+        hasHeader: true,
         conf: verdict.conf,
         region: U.regionName(el) || "信息区",
         pairCount: verdict.count,

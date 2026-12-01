@@ -21,7 +21,7 @@
   const DEFAULTS = {
     silenceMs: 700,      // 静默窗口
     minIntervalMs: 600,  // 两次解析的最小间隔
-    maxScans: 200,       // 单轮最多扫多少次
+    maxScans: 800,       // 单轮最多扫多少次（滚动定速采样会额外计数，300 不够用）
     maxPages: 500,       // 单轮最多认到第几页
     timeoutMs: 10 * 60 * 1000, // 单轮最长 10 分钟
   };

@@ -25,6 +25,10 @@
   const BALL_KEY = "ball_pos";
   const HINT_KEY = "hint_drag_shown";
   const MUTATION_DEBOUNCE_MS = 700;
+  // 滚动中的定速采样间隔。为什么要单独一条：静默窗口（700ms）在连续慢慢滑的时候
+  // 永远等不到——每隔一百多毫秒就有一次 scroll，计时器一直被打回，整段滑动一次都不读，
+  // 用户看到的就是"我一点点往下滑，它还是读不全"。这里不等静默，按固定节奏采。
+  const SAMPLE_GAP_MS = 320;
   const MAP_KEY = "field_mappings";   // 字段映射（按"台账列名 + 页面列名"存档）
 
   const state = {
@@ -59,6 +63,9 @@
     watch: false,        // 用户用过一次之后才开始监听页面变化
     observer: null,
     debounceTimer: null,
+    sampleTimer: null,   // 滚动定速采样的尾随定时器
+    lastSampleAt: 0,     // 上一次定速采样的时刻
+    sweeping: false,     // 正在自动滚读整张表（这期间不吃静态采样）
     // ---- 采集稳定性（stability.js）
     guard: null,         // 静默窗口 / 次数上限 / 超时 / 急停
     pagerInfo: null,     // 分页控件识别结果（只认不点）
@@ -366,8 +373,157 @@
     return state.pv;
   }
 
-  function previewSessionInfo() {
-    const s = GD.preview.stats(ensurePv());
+  /**
+   * 跨页面保留已采集的记录。
+   *
+   * 为什么需要：豆瓣、政务系统这类"点下一页就整页刷新"的站，新页面一加载，
+   * 上几页采到的东西全在内存里，跟着页面一起没了 —— 用户翻到第 3 页，
+   * 预览里只剩第 3 页的 20 条，前 40 条白采。
+   *
+   * 存的范围刻意只到 **源 + 路径**，不含查询串：豆瓣翻页就是 start=20，
+   * 带着查询串存等于每页一个新批次。超过 2 小时的批次自动作废，
+   * 免得昨天采的残留混进今天。
+   */
+  const BATCH_KEY = "collected_batch";
+  const BATCH_TTL = 2 * 60 * 60 * 1000;
+  let saveTimer = null;
+
+  function batchScope() {
+    try {
+      /**
+       * hash 必须算进去。
+       *
+       * vxe 这类文档站是 hash 路由：`#/toolbar/api`、`#/button/api` 的
+       * pathname 全都一样（`/v3/`）。只按 origin + pathname 存批次的话，
+       * 切一个组件就把上一个组件采的数据带过来——预览里于是冒出
+       * 「name / 按钮名称 / string | number」这种屏幕上根本没有的列，
+       * 而且原表的每一格都显示「—」。
+       *
+       * query 仍然不参与（那是分页参数：豆瓣 ?start=20 每页都换，
+       * 参与进去就变成"一页一个批次"，跨页累计全废）。
+       */
+      const h = String(location.hash || "").split("?")[0];
+      return location.origin + location.pathname + h;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function scheduleSaveBatch() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveBatchNow, 600);
+  }
+
+  /**
+   * 用户点「下一页」时页面会整页卸载，600ms 的防抖往往还没到就跳走了，
+   * 那一屏就白采了。这里在卸载前把没落盘的立刻写一次。
+   */
+  function flushBatchOnHide() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveBatchNow();
+  }
+
+  function saveBatchNow() {
+    saveTimer = null;
+    const pv = state.pv;
+    if (!pv || !pv.records || !pv.records.length) return;
+    try {
+      chrome.storage.local.set({
+        [BATCH_KEY]: {
+          scope: batchScope(),
+          at: Date.now(),
+          sysMeta: state.layoutMeta || [],
+          records: pv.records,
+          seq: pv.seq || 0,
+          // 用户删掉的列要跟着存，否则刷新页面后那些列又冒出来
+          droppedCols: pv.droppedCols || [],
+        },
+      });
+    } catch (_) {
+      /* 存不进去不影响本次使用 */
+    }
+  }
+
+  async function restoreBatch() {
+    let got = null;
+    try {
+      got = (await chrome.storage.local.get(BATCH_KEY))[BATCH_KEY];
+    } catch (_) {
+      return 0;
+    }
+    if (!got || !got.records || !got.records.length) return 0;
+    if (got.scope !== batchScope()) return 0;
+    if (!got.at || Date.now() - got.at > BATCH_TTL) return 0;
+    const pv = ensurePv();
+    if (!pv) return 0;
+    // 已经采过东西就不再往里倒，避免同一批数据叠两遍
+    if (pv.records.length) return 0;
+    for (const r of got.records) pv.records.push(r);
+    pv.seq = Math.max(pv.seq || 0, got.seq || 0);
+    if (Array.isArray(got.droppedCols) && got.droppedCols.length) {
+      pv.droppedCols = got.droppedCols.slice();
+    }
+    if (Array.isArray(got.sysMeta) && got.sysMeta.length && !(state.layoutMeta || []).length) {
+      state.layoutMeta = got.sysMeta;
+      state.sysMeta = got.sysMeta;
+    }
+    return pv.records.length;
+  }
+
+  /**
+   * 恢复回来的批次可能是别的页面留下的。
+   *
+   * hash 路由的站点（vxe 文档、很多后台）不同页面用同一个 pathname，
+   * 批次是按 scope 存的，升级前存下的老批次、或者用户从别处切回来，
+   * 都可能把另一张表的数据带进来。表现是预览里冒出屏幕上没有的列，
+   * 而真表的每一格都是「—」。
+   *
+   * 判据：同一张表跨页采，至少会有编号/名称这类固定列重合。
+   * 本屏列名跟批次里已有的列名**一个都对不上**，就不是同一张表，整批丢掉。
+   * 只在本轮第一屏判一次，之后列结构已经对齐，不再重复判。
+   */
+  function normColName(s) {
+    return String(s == null ? "" : s).trim().toLowerCase().replace(/[\s\u3000]+/g, "");
+  }
+
+  function dropAlienBatch(pageMeta) {
+    if (state.batchChecked) return 0;
+    state.batchChecked = true;
+    const pv = state.pv;
+    if (!pv || !pv.records || !pv.records.length) return 0;
+    const now = new Set((pageMeta || []).map((c) => normColName(c && c.name)).filter(Boolean));
+    if (now.size < 2) return 0;
+    const old = new Set();
+    for (const r of pv.records) {
+      for (const f of r.fields || []) {
+        const k = normColName(f && f.k);
+        if (k) old.add(k);
+      }
+    }
+    if (!old.size) return 0;
+    let hit = 0;
+    for (const n of now) if (old.has(n)) hit++;
+    if (hit > 0) return 0;
+
+    const n = pv.records.length;
+    pv.records.length = 0;
+    pv.pages = {};
+    pv.anomalies = [];
+    pv.seq = 0;
+    pv.revision++;
+    // 列布局和累积表也要一起清：不清的话，旧列会在 mergeLayout 里留下来，
+    // 预览照样会显示那些"屏幕上没有的列"
+    state.layoutMeta = [];
+    state.sysMeta = [];
+    state.records = [];
+    state.session = new Map();
+    state.rounds = 0;
+    state.lastPageSig = "";
+    return n;
+  }
+
+  function previewSessionInfo() {    const s = GD.preview.stats(ensurePv());
     return {
       count: s.active,
       rounds: state.rounds,
@@ -413,7 +569,169 @@
     }
   }
 
-  function openPreview() {
+  // ------------------------------------------------------------ 视觉通道（后台自动）
+  /**
+   * 用不用视觉，由采集流程自己判断，面板上一个按钮都没有：
+   *   · 本地 DOM 一条都没读出来（卡片 / 列表页的典型症状）→ 自动把这一屏交给视觉；
+   *   · 本地读到了 → 永远不联网。
+   *
+   * 为什么不让视觉当主通道：
+   *   本地读到的是确定的字符串，每条差异都能指回"页面上哪个格、台账哪个格"；
+   *   模型给的是它的转述，数字读错也不报错。所以这里的结果一律低置信度、
+   *   标「视觉识别·需复核」，必须人看过才能进结论。
+   *
+   * 也不给"是否使用 AI"的开关：用户不知道哪一屏本地读不出来。
+   * 想彻底不联网，清空设置里的 Key —— 那时这条通道一次都不会触发。
+   */
+  let visionCfg = null;
+  let visionBusy = false;
+  let visionLastAt = 0;
+  let visionLastSig = "";
+  let visionMiss = 0; // 连着几屏本地没读到
+  const VISION_COOLDOWN = 5000; // 两次自动尝试的最小间隔：滚动时别连发截图
+  const VISION_AFTER_MISS = 2; // 连续 2 屏本地都空，才认定"这不是表格页"
+
+  function visionHint() {
+    const bits = ["这是网页上的列表 / 卡片区域，请按条目逐行抄录"];
+    const t = (global.document && global.document.title || "").trim();
+    if (t) bits.push(`页面标题：${t.slice(0, 60)}`);
+    return bits.join("；");
+  }
+
+  /** 这一屏的文字指纹：内容没变就不重复花钱 */
+  function screenSig() {
+    try {
+      const root = document.querySelector("main") || document.body;
+      const t = String((root && root.innerText) || "").replace(/\s+/g, " ").trim();
+      let h = 5381;
+      const s = t.slice(0, 1200) + t.slice(-800);
+      for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+      return `${(global.location && location.href) || ""}|${t.length}|${(h >>> 0).toString(36)}`;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /** 配置只问后台要一次，之后本地缓存；没填 Key 就永远静默 */
+  async function visionInfo() {
+    if (visionCfg && visionCfg.ready) return visionCfg;
+    if (!GD.vision) return null;
+    visionCfg = await GD.vision.config();
+    return visionCfg;
+  }
+
+  function applyVision(res) {
+    const pv = ensurePv();
+    if (!pv) return false;
+    const page = state.pageNo || 1;
+    const headers = res.headers || [];
+    const records = GD.vision.toRecords(res, { page, scan: state.rounds + 1 });
+    if (!records.length) return false;
+
+    // 让字段映射能对上：这一屏的列 = 视觉读到的列
+    state.layoutMeta = GD.vision.toColumnMeta(headers);
+    state.sysMeta = state.layoutMeta;
+    state.sysHeaders = state.layoutMeta.map((c) => ({ ci: c.ci, name: c.name }));
+    state.sysKey = [];
+    state.tableHeaders = headers.slice();
+    state.records = records;
+
+    try {
+      GD.preview.upsert(pv, records, {
+        page,
+        url: (global.location && global.location.href) || "",
+        detector: "vision",
+        region: "视觉识别",
+      });
+      // 新记录进来了，之前"已确认"的结论就作废，必须再看一眼
+      pv.confirmed = false;
+    } catch (e) {
+      if (global.console && console.warn) console.warn("[视觉] 并入预览失败：", e);
+      return false;
+    }
+
+    const bad = (res.agree || []).filter((a) => a === false).length;
+    let warn = `本屏 ${records.length} 条是视觉模型读出来的（已标「视觉识别·需复核」）。`;
+    if (res.passes === 2) {
+      warn += bad
+        ? `两遍互校有 ${bad} 条对不上，已降到疑似区，请重点看。`
+        : "两遍互校结果一致。";
+    } else {
+      warn += "只跑了一遍，没做互校，数字建议人工扫一眼。";
+    }
+    GD.preview.addAnomaly(pv, "warn", warn, page);
+
+    state.ui.setPage(`视觉识别 ${records.length} 条`, "");
+    state.ui.setScanInfo(`视觉识别 · ${headers.length} 列${res.passes === 2 ? " · 两遍互校" : ""}`, bad ? "warn" : "");
+    refreshPrimary();
+    return true;
+  }
+
+  /**
+   * 真的去要一次识别。
+   * @param {{silent?:boolean}} opts silent=true 表示自动触发：没配好、失败都不弹窗。
+   */
+  async function harvestVision(opts) {
+    const o = opts || {};
+    if (visionBusy || state.busy) return null;
+    if (!GD.vision) return null;
+
+    const info = await visionInfo();
+    if (!info || !info.ready) {
+      if (!o.silent) {
+        toast(`${(info && info.text) || "视觉通道没配置"} —— 在扩展的「选项」里填一下 Key`);
+      }
+      return null;
+    }
+
+    visionBusy = true;
+    state.busy = true;
+    if (state.ui) state.ui.setScanInfo(resPassText(info), "");
+
+    let res = null;
+    try {
+      res = await GD.vision.harvest({ hint: visionHint() });
+    } catch (e) {
+      res = { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      visionBusy = false;
+      state.busy = false;
+    }
+
+    if (!res || !res.ok) {
+      const why = (res && res.error) || "没有读出内容";
+      if (state.ui) state.ui.setScanInfo("这一屏没读出来：" + why, "warn", why);
+      return null;
+    }
+    return applyVision(res) ? res : null;
+  }
+
+  /**
+   * 本地读不到时自动接一手。三件事一起管住，免得用户在卡片页滚一下就发一张图：
+   *   1. 连续两屏本地为空才算"这不是表格页"；
+   *   2. 两次之间至少隔 5 秒；
+   *   3. 这一屏的文字没变化就不再问。
+   */
+  async function visionFallback() {
+    if (!GD.vision || visionBusy || state.busy) return null;
+    const info = await visionInfo();
+    if (!info || !info.ready) return null;
+
+    const now = Date.now();
+    if (now - visionLastAt < VISION_COOLDOWN) return null;
+    const sig = screenSig();
+    if (sig && sig === visionLastSig) return null;
+
+    visionLastAt = now;
+    visionLastSig = sig;
+    return harvestVision({ silent: true });
+  }
+
+  function resPassText(info) {
+    return info && info.verify ? "正在视觉识别（两遍互校，约 10 秒）…" : "正在视觉识别…";
+  }
+
+  async function openPreview() {
     if (!state.previewUI) return;
     // 打开预览就代表"开始采集"：从这里起页面变化都要继续累积，
     // 否则用户确认前翻页，后几页根本不会进来。
@@ -423,10 +741,21 @@
     if (!GD.preview.stats(pv).total) {
       const scanned = scanCurrentPage();
       if (!scanned) {
-        toast("这一页没读到记录：确认页面上有数据，或先滚到表格出现的位置");
-        return;
+        // 本地一条都读不到 —— 卡片 / 列表页的典型症状。
+        // 采不到证据就不必纠结"要不要用 AI"，直接让后台接一手；没配 Key 时它静默返回。
+        const got = await visionFallback();
+        if (!got) {
+          const info = await visionInfo();
+          toast(
+            info && !info.ready
+              ? "这一页没读到记录：确认页面上有数据；卡片页需要先在扩展的「选项」里填视觉 Key"
+              : "这一页没读到记录：确认页面上有数据，或先滚到表格出现的位置"
+          );
+          return;
+        }
+      } else {
+        recordAnomalies(scanned.page);
       }
-      recordAnomalies(scanned.page);
     }
     state.ui.hide();
     state.previewUI.open();
@@ -462,6 +791,8 @@
     state.session.clear();
     state.rounds = 0;
     state.lastPageSig = "";
+    // 重新采一遍，列要对新的一屏重新判一次"是不是同一张表"
+    state.batchChecked = false;
     state.pageNo = 1;
     state.pageInfo = null;
     state.tableEl = null;
@@ -651,6 +982,7 @@
           detector: (page.info && page.info.kind) || "table",
           region: (page.info && page.info.region) || "主表",
         });
+        scheduleSaveBatch();
       }
     } catch (e) {
       if (global.console && console.warn) console.warn("[采集预览] 合并本屏失败：", e);
@@ -659,6 +991,25 @@
   }
 
   function scanCurrentPage() {
+    /**
+     * 页面自己换了（hash 路由最常见：vxe 文档、很多后台系统都是
+     * 同一个 pathname 换 hash），DOM 里的表已经换成另一个了。
+     *
+     * 这时上一页采到的记录必须清掉：不刷新页面就不会重新走 restoreBatch，
+     * 旧记录会一直挂在预览里，新表的数据并进来以后列就成了两套表的并集，
+     * 屏幕上看着就是一排排「—」外加几个"根本没有的列"。
+     */
+    try {
+      const scope = batchScope();
+      if (state.routeScope && state.routeScope !== scope) {
+        resetCollected(false);
+        toast("页面已经换了，上一页采到的记录已清掉（避免两张表的数据混在一起）");
+      }
+      state.routeScope = scope;
+    } catch (_) {
+      /* 判断失败不影响正常采集 */
+    }
+
     const page = GD.scan.readPage({ preferEl: state.tableEl, preferHeaders: state.tableHeaders });
     if (!page.ok) {
       state.ui.setPage(page.info.warnings[0] || "没有识别到数据行", "empty");
@@ -671,6 +1022,17 @@
     // 页面数据先并入“规范列布局”。左右滑动时 DOM 可能只给出一部分列，
     // 同名列会回到原位置，新列追加到右边；同一条记录的不同列因此能拼回一行。
     const pageMeta = page.info.columnMeta || [];
+    // 恢复的批次要是跟这一屏的列完全对不上，先丢掉再往下走，
+    // 否则旧列会跟着 mergeLayout 一起留在预览里
+    try {
+      const alien = dropAlienBatch(pageMeta);
+      if (alien) {
+        toast(`这一页的列和之前采到的对不上，已清掉旧的 ${alien} 条（不是同一张表的数据）`);
+        state.ui.setScanInfo("已清掉串页的旧数据", "warn");
+      }
+    } catch (e) {
+      if (global.console && console.warn) console.warn("[采集] 清理串页批次失败：", e);
+    }
     // 横向滚动后如果表头没有读进来，页面会把第一条数据当表头，
     // 列名就会变成「1347.78亿」这种数值。此时宁可本屏不累计，
     // 也不能把同一张表错位后再加一遍。
@@ -751,6 +1113,7 @@
     card: "卡片",
     kv: "键值区",
     form: "表单",
+    vision: "视觉识别",
   };
 
   /**
@@ -1107,9 +1470,20 @@
   /** 清空本轮识别记录，但保留已选台账；换筛选、换表或翻错页时用 */
   function resetCollected(showToast) {
     state.session.clear();
+    // 清空时连"跨页保留的那一批"一起清，否则用户点重来以后，
+    // 下次刷页面又把上上批的记录倒回来。
+    try {
+      chrome.storage.local.remove(BATCH_KEY);
+    } catch (_) {
+      /* 清不掉也不影响本次 */
+    }
     state.rounds = 0;
     state.finalized = false;
     state.lastPageSig = "";
+    state.batchChecked = false;
+    state.lastSampleAt = 0;
+    clearTimeout(state.sampleTimer);
+    state.sampleTimer = null;
     state.result = null;
     state.pairsInfo = null;
     state.sysMeta = [];
@@ -1182,9 +1556,94 @@
     return state.guard;
   }
 
+  /**
+   * 自动把整张表读一遍。
+   *
+   * 前面试过让用户自己滚、我们再找空隙采样，结论是这条路走不通：
+   * 读到多少取决于手滑多快、恰好落在哪一帧，调多少参数都给不了确定性。
+   * 这里改成程序自己按固定步长滚、每滚一屏读一屏，滚完复原。
+   * 漏不漏只跟步长有关（65% 屏，宁可重叠不跨行），跟手的快慢无关。
+   */
+  async function sweepAll() {
+    if (state.sweeping) {
+      toast("正在读，稍等");
+      return;
+    }
+    if (!state.ui) return;
+    if (!GD.sweep) {
+      toast("自动读取模块没加载");
+      return;
+    }
+    // 上一次"停止"还按着的话先解开，用户点这个按钮就是想继续读
+    const g = ensureGuard();
+    if (g && g.status().stopped) {
+      g.reset();
+      state.ui.setStopped(false);
+    }
+
+    state.sweeping = true;
+    state.ui.setSweeping(true);
+    // 还没读过这一页时先读一屏：一来定住是哪张表（滚动容器要靠它往上找），
+    // 二来用户能立刻看到"它认得对不对"，读错了就别往下滚了
+    if (!state.tableEl) scanCurrentPage();
+    // 自己滚的时候别再让静态那套采样插一脚，两拨同时解析会把同一屏读花
+    clearTimeout(state.sampleTimer);
+    state.sampleTimer = null;
+    clearTimeout(state.debounceTimer);
+
+    const before = GD.preview.stats(ensurePv()).total;
+    let last = 0;
+    try {
+      const res = await GD.sweep.run({
+        el: state.tableEl,
+        isStopped: () => {
+          if (!state.sweeping) return true;
+          const st = g ? g.status() : { stopped: false };
+          return Boolean(st.stopped);
+        },
+        onStep: (p) => {
+          const scanned = scanCurrentPage();
+          last = GD.preview.stats(ensurePv()).total;
+          state.ui.setPage(`自动读取 ${p.step} 屏 · 已 ${last} 条`, scanned ? "" : "warn");
+          return { added: scanned ? scanned.added : 0 };
+        },
+        onProgress: (p) => {
+          state.ui.setScanInfo(
+            `自动读取中 ${p.step} 屏 · 已 ${last} 条`,
+            "",
+            "正在替你按屏滚动读取，中途你自己滚一下就会停下"
+          );
+        },
+      });
+
+      afterCollect(true);
+      const grown = last - before;
+      toast(
+        `${res.reason}，共 ${res.steps} 屏，本轮新增 ${grown > 0 ? grown : 0} 条，合计 ${last} 条`
+      );
+      if (res.ok && !(state.previewUI && state.previewUI.isOpen())) {
+        // 读完了直接把预览打开：读到的全不全，用户得能一眼看见
+        openPreview();
+      }
+    } catch (err) {
+      console.error("[表格核对助手] 自动读取失败：", err);
+      toast("自动读取中断：" + ((err && err.message) || "未知错误"));
+    } finally {
+      state.sweeping = false;
+      state.ui.setSweeping(false);
+      clearTimeout(state.sampleTimer);
+      state.sampleTimer = null;
+      state.lastSampleAt = Date.now();
+      refreshPrimary();
+    }
+  }
+
   /** 停止自动识别：页面再变也不再重扫，直到用户手动点「重新识别」 */
   function stopWatching(reason) {
-    const g = ensureGuard();    if (g) g.stop(reason || "已停止自动识别");
+    const g = ensureGuard();
+    if (g) g.stop(reason || "已停止自动识别");
+    clearTimeout(state.sampleTimer);
+    state.sampleTimer = null;
     if (state.ui) state.ui.setStopped(true);
   }
 
@@ -1201,6 +1660,46 @@
       return false;
     };
 
+    /**
+     * 真正读一次页面。两条触发路径共用：
+     *   1. 页面安静下来之后（DOM 变化停了）读；
+     *   2. 正在滚动时按固定节奏读（见 scheduleSample）。
+     */
+    function runScan(retry) {
+      // 采集本身不需要台账：先让用户把页面采完、看预览，核对时再要求选台账。
+      // 反过来要求"必须先选台账才肯采集"，会让只想看看工具读到什么的人卡在第一步。
+      if (!state.watch) return;
+      // 正在核对时页面又变了：稍后再试，不能把这次变化永久吞掉。
+      if (state.busy) {
+        clearTimeout(state.debounceTimer);
+        state.debounceTimer = setTimeout(() => runScan(retry), SAMPLE_GAP_MS);
+        return;
+      }
+      if (guard) guard.countScan();
+      const scanned = scanCurrentPage();
+      if (!scanned) {
+        // 横滑/翻页时 DOM 可能先渲染出半张表，稍后再给一次机会。
+        if (retry > 0) {
+          clearTimeout(state.debounceTimer);
+          state.debounceTimer = setTimeout(() => runScan(retry - 1), SAMPLE_GAP_MS);
+          return;
+        }
+        // 连着两屏都读不到，就不是"还没渲染好"，而是这页本来就没有表格结构
+        // （卡片 / 列表页）。这种页面没有别的办法，交给视觉通道，结果照样先进预览。
+        visionMiss++;
+        if (visionMiss >= VISION_AFTER_MISS) {
+          visionMiss = 0;
+          visionFallback();
+        }
+        return;
+      }
+      visionMiss = 0;
+      if (guard) guard.countPage(state.pageNo);
+      // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
+      if (scanned.sameAsLast && scanned.added === 0) return;
+      afterCollect(scanned);
+    }
+
     function scheduleAutoCheck(retry = 1) {
       if (!state.watch) return;
       const can = guard ? guard.canScan() : { ok: true };
@@ -1210,27 +1709,7 @@
         return;
       }
 
-      const fire = () => {
-        // 采集本身不需要台账：先让用户把页面采完、看预览，核对时再要求选台账。
-        // 反过来要求"必须先选台账才肯采集"，会让只想看看工具读到什么的人卡在第一步。
-        if (!state.watch) return;
-        // 正在核对时页面又变了：稍后再试，不能把这次变化永久吞掉。
-        if (state.busy) {
-          scheduleAutoCheck();
-          return;
-        }
-        if (guard) guard.countScan();
-        const scanned = scanCurrentPage();
-        if (!scanned) {
-          // 横滑/翻页时 DOM 可能先渲染出半张表，稍后再给一次机会。
-          if (retry > 0) scheduleAutoCheck(retry - 1);
-          return;
-        }
-        if (guard) guard.countPage(state.pageNo);
-        // 只有页面指纹真变了才重算。分页器文字变化、行高变化不会被当成新一页。
-        if (scanned.sameAsLast && scanned.added === 0) return;
-        afterCollect(scanned);
-      };
+      const fire = () => runScan(retry);
 
       if (guard) {
         guard.schedule(fire);
@@ -1239,6 +1718,36 @@
         clearTimeout(state.debounceTimer);
         state.debounceTimer = setTimeout(fire, MUTATION_DEBOUNCE_MS);
       }
+    }
+
+    /**
+     * 滚动中的定速采样。
+     *
+     * 虚拟列表（vxe / el-table 这类）滚一格就换一批行，中间位置不读就永远没机会。
+     * 光靠"静默 700ms 读一次"只能读到松手时那一屏，慢慢连续滑的整段路都没有采样点。
+     * 这里改成不等静默，最多每 SAMPLE_GAP_MS 读一次，并且补一次尾随采样，
+     * 保证停下来的位置也读得到。
+     */
+    function scheduleSample() {
+      if (!state.watch) return;
+      const wait = SAMPLE_GAP_MS - (Date.now() - state.lastSampleAt);
+      if (wait > 0) {
+        if (state.sampleTimer) return; // 已经排了一个，别叠加
+        state.sampleTimer = setTimeout(() => {
+          state.sampleTimer = null;
+          scheduleSample();
+        }, wait);
+        return;
+      }
+      const can = guard ? guard.canScan() : { ok: true };
+      if (!can.ok) {
+        if (state.ui) state.ui.setScanInfo(can.reason, "warn", can.reason);
+        stopWatching(can.reason);
+        return;
+      }
+      state.lastSampleAt = Date.now();
+      // 采样这一趟不做"读不到再试"：320ms 后还会再来一次，没必要叠重试。
+      runScan(0);
     }
 
     state.observer = new MutationObserver((records) => {
@@ -1258,9 +1767,13 @@
     });
 
     // 上下无限滚动、左右滑动表格时，DOM 不一定有 childList 变化。
-    // 用捕获阶段监听所有滚动容器，滚动停止后再读一次；虚拟列表/虚拟列也能接住。
+    // 用捕获阶段监听所有滚动容器：一边按节奏采（管住连续慢滑），一边排一次静默读（管住停手）。
     window.addEventListener("scroll", (e) => {
-      if (!isOwnNode(e.target)) scheduleAutoCheck();
+      if (isOwnNode(e.target)) return;
+      // 自动滚读期间，滚是我们自己发的：再叠一层采样会把同一屏读两遍、还会抢着改进度文字
+      if (state.sweeping) return;
+      scheduleSample();
+      scheduleAutoCheck();
     }, true);
   }
 
@@ -1283,6 +1796,16 @@
 
   // ------------------------------------------------------------ 启动
   function start() {
+    // 只注册一次：整页卸载前把还没落盘的采集结果写进去（翻页站点靠它保住上一页）
+    if (!start.__bound) {
+      start.__bound = true;
+      try {
+        global.addEventListener("pagehide", flushBatchOnHide);
+        global.addEventListener("beforeunload", flushBatchOnHide);
+      } catch (_) {
+        /* 有些环境没有 window，忽略 */
+      }
+    }
     if (!state.ui) {
       state.ui = GD.ui.create({
         onPickLedger: pickLedger,
@@ -1295,6 +1818,15 @@
           runCheck();
         },
         onReset: () => resetCollected(true),
+        // 「自动读全表」：读的过程中再点一下就是停止
+        onSweep: () => {
+          if (state.sweeping) {
+            state.sweeping = false;
+            toast("已停下");
+            return;
+          }
+          sweepAll();
+        },
         onStop: () => {
           stopWatching("已停止自动识别，点「重新识别」可继续");
           toast("已停止自动识别");
@@ -1391,6 +1923,65 @@
           onLocate: locateRecord,
           onConfirm: confirmPreview,
           onRecollect: recollectPreview,
+          /**
+           * 删列。用户看到某一列明显不对（表头取错、或者是从别的页面串过来的），
+           * 点列头上的 × 就能去掉，不用等改代码。
+           *
+           * 三件事一起做，缺一件这列就还会诈尸：
+           *   1. 记录里标记 dropped（不删字段，位置不能挪，核对靠位置对齐）
+           *   2. 记进 pv.droppedCols（下一屏采集再加回来也不显示）
+           *   3. 从 layoutMeta 摘掉（否则核对时还拿它去跟台账配列）
+           */
+          onDropColumn: (name) => {
+            const pv = ensurePv();
+            if (!pv) return;
+            const res = GD.preview.dropColumn(pv, name);
+            if (!res.ok) {
+              state.previewUI.toast(res.why || "删列失败");
+              return;
+            }
+            const nk = String(name || "").trim();
+            state.layoutMeta = (state.layoutMeta || []).filter((c) => String((c && c.name) || "").trim() !== nk);
+            state.sysMeta = state.layoutMeta;
+            state.sysHeaders = state.layoutMeta.map((c) => ({ ci: c.ci, name: c.name }));
+            // 列变了，之前配好的"哪列对哪列"就作废，核对时重新配
+            state.forcedPairs = null;
+            state.mapping = null;
+            state.result = null;
+            scheduleSaveBatch();
+            state.previewUI.toast(`已删掉「${nk}」这一列（${res.touched} 条记录）`);
+            state.ui.setSession(previewSessionInfo());
+            state.previewUI.refresh();
+            refreshPrimary();
+          },
+          // 改列名：卡片页的数字列认不出名字时先叫「数值 1」，
+          // 用户改成台账里的叫法（浏览人数），列配对就能对上。
+          // 改了名，之前配好的"哪列对哪列"也要作废，否则还按旧名字找。
+          onRenameColumn: (from, to) => {
+            const pv = ensurePv();
+            if (!pv) return;
+            const oldK = String(from || "").trim();
+            const newK = String(to || "").trim();
+            const res = GD.preview.renameColumn(pv, oldK, newK);
+            if (!res.ok) {
+              state.previewUI.toast(res.why || "改名失败");
+              state.previewUI.refresh();
+              return;
+            }
+            for (const c of state.layoutMeta || []) {
+              if (String((c && c.name) || "").trim() === oldK) c.name = newK;
+            }
+            state.sysMeta = state.layoutMeta;
+            state.sysHeaders = (state.layoutMeta || []).map((c) => ({ ci: c.ci, name: c.name }));
+            state.forcedPairs = null;
+            state.mapping = null;
+            state.result = null;
+            scheduleSaveBatch();
+            state.previewUI.toast(`「${oldK}」已改名为「${newK}」`);
+            state.ui.setSession(previewSessionInfo());
+            state.previewUI.refresh();
+            refreshPrimary();
+          },
           // 关掉预览（不管是确认、重采还是点 ×）之后把面板还回来，
           // 否则用户关掉浮层就找不到入口了。
           onClose: () => {
@@ -1401,11 +1992,31 @@
       }
 
       restorePositions();
-      loadSavedMaps().then(() => restoreLedger()).then(() => {
+      loadSavedMaps().then(() => restoreLedger()).then(() => restoreBatch()).then((kept) => {
+        // 视觉通道是可选件：只在后台默默问一句配置，不配置也不影响任何表格页
+        visionInfo();
         // 先探一眼页面，让用户知道工具确实读到了东西
         const page = GD.scan.readPage();
         if (page.ok) {
-          state.ui.setPage(`本页 ${page.orders.length} 条（点「采集本页并预览」开始）`, "");
+          /**
+           * 恢复回来的批次在这里先验一眼。
+           *
+           * 用户可能恢复完直接点开预览、一屏都不采——那样 scanCurrentPage
+           * 里的校验根本轮不到跑，假列会一直挂在预览上。
+           * 这里拿这次探测到的列名判一次，对不上就当场丢掉。
+           */
+          let alive = kept;
+          try {
+            const alien = dropAlienBatch(page.info.columnMeta || []);
+            if (alien) {
+              alive = 0;
+              toast(`之前采的 ${alien} 条不是这一页的数据，已清掉`);
+            }
+          } catch (_) {
+            /* 校验失败不影响正常使用 */
+          }
+          const extra = alive ? `，另有前几页采到的 ${alive} 条` : "";
+          state.ui.setPage(`本页 ${page.orders.length} 条${extra}（点「采集本页并预览」开始）`, "");
         } else {
           state.ui.setPage(page.info.warnings[0] || "这一页没找到工单表格", "empty");
         }
@@ -1439,5 +2050,7 @@
     _confirmPreview: confirmPreview,
     _recollect: recollectPreview,
     _locate: locateRecord,
+    _vision: harvestVision,
+    _sweep: sweepAll,
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

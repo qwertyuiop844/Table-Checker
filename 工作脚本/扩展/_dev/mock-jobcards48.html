@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>招聘需求卡片（复刻）</title>
+<style>
+  body{margin:0;background:#f5f6f8;font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#333}
+  .wrap{width:1080px;margin:16px auto}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .job-card{background:#fff;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-height:180px}
+  .hd{display:flex;align-items:center;justify-content:space-between}
+  .corp{font-size:12px;color:#666;max-width:70%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .salary{font-size:12px;font-weight:700;color:#e93b3b}
+  .tt{font-size:16px;font-weight:700;color:#1a1a1a}
+  .meta{font-size:12px;color:#999;display:flex;gap:14px}
+  .meta em{font-style:normal;color:#666}
+  .desc{font-size:12px;color:#999;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .ft{display:flex;align-items:center;gap:14px;font-size:12px;color:#aaa;margin-top:auto}
+  .ft .user{display:flex;align-items:center;gap:6px;color:#888;flex:1}
+  .ft .av{width:18px;height:18px;border-radius:50%;background:#dde3ea}
+  .ft .st{display:flex;align-items:center;gap:3px}
+  .ft i{width:10px;height:10px;display:inline-block;border-radius:2px;background:#cfd6de}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="grid" id="grid">
+    <div class="job-card">
+      <div class="hd"><span class="corp">广州星扬博通营销顾问有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">家电电商详情页</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-12-31</em></span></div>
+      <div class="desc">项目合作需求：负责家电电商详情页相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user00</span></span><span class="tm">17小时前</span><span class="st"><i class="ft__like"></i>23</span><span class="st"><i class="ft__eye"></i>52</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">杭州安隅悦研健康科技有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">女性亲密用品情趣品牌工业设计师招募</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-12-31</em></span></div>
+      <div class="desc">项目合作需求：负责女性亲密用品情趣品牌工业设计师招募相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user01</span></span><span class="tm">5天前</span><span class="st"><i class="ft__like"></i>94</span><span class="st"><i class="ft__eye"></i>486</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">乐付软件（深圳）有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">预付卡撮合交易平台</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2027-06-30</em></span></div>
+      <div class="desc">项目合作需求：负责预付卡撮合交易平台相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user02</span></span><span class="tm">11天前</span><span class="st"><i class="ft__like"></i>80</span><span class="st"><i class="ft__eye"></i>509</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">河南茶叙文旅产业发展有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">【茶叙牡丹亭】门店空间设计供应商招募公告</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-11-30</em></span></div>
+      <div class="desc">项目合作需求：负责【茶叙牡丹亭】门店空间设计供应商招募公告相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user03</span></span><span class="tm">14天前</span><span class="st"><i class="ft__like"></i>158</span><span class="st"><i class="ft__eye"></i>862</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">深圳市花满楼贸易有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">短篇漫画【长期兼职】学生 - 大学生 - 居家兼职</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-12-31</em></span></div>
+      <div class="desc">项目合作需求：负责短篇漫画【长期兼职】学生 - 大学生 - 居家兼职相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user04</span></span><span class="tm">18天前</span><span class="st"><i class="ft__like"></i>470</span><span class="st"><i class="ft__eye"></i>1859</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">大业中视（北京）传媒有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">北京天坛激光雕刻纪念章内容设计</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-11-17</em></span></div>
+      <div class="desc">项目合作需求：负责北京天坛激光雕刻纪念章内容设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user05</span></span><span class="tm">21天前</span><span class="st"><i class="ft__like"></i>195</span><span class="st"><i class="ft__eye"></i>1116</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">杭州营养宝盒贸易有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">亚马逊品牌全案服务</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-11-16</em></span></div>
+      <div class="desc">项目合作需求：负责亚马逊品牌全案服务相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user06</span></span><span class="tm">24天前</span><span class="st"><i class="ft__like"></i>284</span><span class="st"><i class="ft__eye"></i>1828</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">温州颂璟箱包有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">8000 元设计抽绳背包，有一定知名度的设计师</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2027-08-31</em></span></div>
+      <div class="desc">项目合作需求：负责8000 元设计抽绳背包，有一定知名度的设计师相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user07</span></span><span class="tm">26天前</span><span class="st"><i class="ft__like"></i>168</span><span class="st"><i class="ft__eye"></i>1269</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">温州颂璟箱包有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">3000 元设计抽绳背包，原创，避开老旧元素，非…</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2027-08-31</em></span></div>
+      <div class="desc">项目合作需求：负责3000 元设计抽绳背包，原创，避开老旧元素，非…相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user08</span></span><span class="tm">26天前</span><span class="st"><i class="ft__like"></i>172</span><span class="st"><i class="ft__eye"></i>935</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">温州颂璟箱包有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">1000 元抽绳背包设计，非 AI 设计</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2027-03-31</em></span></div>
+      <div class="desc">项目合作需求：负责1000 元抽绳背包设计，非 AI 设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user09</span></span><span class="tm">26天前</span><span class="st"><i class="ft__like"></i>130</span><span class="st"><i class="ft__eye"></i>853</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">河南铁巴兔文化传媒有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">光伏棚 + 充电站 形象升级设计</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-10-21</em></span></div>
+      <div class="desc">项目合作需求：负责光伏棚 + 充电站 形象升级设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user10</span></span><span class="tm">44天前</span><span class="st"><i class="ft__like"></i>217</span><span class="st"><i class="ft__eye"></i>1311</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">衡阳市泉创科技有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">智能清洁机器人网站图片制作</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-10-25</em></span></div>
+      <div class="desc">项目合作需求：负责智能清洁机器人网站图片制作相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user11</span></span><span class="tm">46天前</span><span class="st"><i class="ft__like"></i>407</span><span class="st"><i class="ft__eye"></i>1679</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">吉安谊盛电子材料有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">科技公司（电子材料化学品）产品画册</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-11-30</em></span></div>
+      <div class="desc">项目合作需求：负责科技公司（电子材料化学品）产品画册相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user12</span></span><span class="tm">46天前</span><span class="st"><i class="ft__like"></i>295</span><span class="st"><i class="ft__eye"></i>1720</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">河南铁巴兔文化传媒有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">企业党建文化宣传 （收费站）平面设计</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-11-01</em></span></div>
+      <div class="desc">项目合作需求：负责企业党建文化宣传 （收费站）平面设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user13</span></span><span class="tm">47天前</span><span class="st"><i class="ft__like"></i>269</span><span class="st"><i class="ft__eye"></i>1494</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">河南铁巴兔文化传媒有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">企业党建企业文化墙</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-10-22</em></span></div>
+      <div class="desc">项目合作需求：负责企业党建企业文化墙相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user14</span></span><span class="tm">47天前</span><span class="st"><i class="ft__like"></i>234</span><span class="st"><i class="ft__eye"></i>1279</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">寻找城市字绘设计师</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>30-40 稿长期合作</em></span></div>
+      <div class="desc">项目合作需求：负责寻找城市字绘设计师相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user15</span></span><span class="tm">3天前</span><span class="st"><i class="ft__like"></i>50</span><span class="st"><i class="ft__eye"></i>360</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">寻找文创全案推演伙伴，策略 + 执行（远程，按模块结算</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2027-03-05</em></span></div>
+      <div class="desc">项目合作需求：负责寻找文创全案推演伙伴，策略 + 执行（远程，按模块结算相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user16</span></span><span class="tm">50天前</span><span class="st"><i class="ft__like"></i>126</span><span class="st"><i class="ft__eye"></i>836</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">云南某博物馆及城市金属冰箱贴成稿设计（2 款）</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-10-31</em></span></div>
+      <div class="desc">项目合作需求：负责云南某博物馆及城市金属冰箱贴成稿设计（2 款）相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user17</span></span><span class="tm">50天前</span><span class="st"><i class="ft__like"></i>273</span><span class="st"><i class="ft__eye"></i>1253</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">云南某博物馆城市文创金属冰箱贴草图设计（4-8 款）</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-10-31</em></span></div>
+      <div class="desc">项目合作需求：负责云南某博物馆城市文创金属冰箱贴草图设计（4-8 款）相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user18</span></span><span class="tm">50天前</span><span class="st"><i class="ft__like"></i>186</span><span class="st"><i class="ft__eye"></i>981</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">温州颂璟箱包有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">设计抽绳背包肩垫</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2027-09-01</em></span></div>
+      <div class="desc">项目合作需求：负责设计抽绳背包肩垫相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user19</span></span><span class="tm">67天前</span><span class="st"><i class="ft__like"></i>380</span><span class="st"><i class="ft__eye"></i>1882</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">浙江金石家居用品有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">陶瓷杯 + 不锈钢杯垫、陶瓷盘一大一小，系列化设计</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-10-10</em></span></div>
+      <div class="desc">项目合作需求：负责陶瓷杯 + 不锈钢杯垫、陶瓷盘一大一小，系列化设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user20</span></span><span class="tm">70天前</span><span class="st"><i class="ft__like"></i>474</span><span class="st"><i class="ft__eye"></i>2115</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">浙江金石家居用品有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">陶瓷杯 + 不锈钢杯垫、陶瓷盘一大一小设计</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-10-04</em></span></div>
+      <div class="desc">项目合作需求：负责陶瓷杯 + 不锈钢杯垫、陶瓷盘一大一小设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user21</span></span><span class="tm">70天前</span><span class="st"><i class="ft__like"></i>157</span><span class="st"><i class="ft__eye"></i>920</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">哈尔滨乐实农业科技有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">“超凡俄品 - 俄罗斯国家质量商店” 项目视觉传达</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2027-08-01</em></span></div>
+      <div class="desc">项目合作需求：负责“超凡俄品 - 俄罗斯国家质量商店” 项目视觉传达相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user22</span></span><span class="tm">111天前</span><span class="st"><i class="ft__like"></i>608</span><span class="st"><i class="ft__eye"></i>3896</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">深圳市乐其创新股份有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">乐其创新 2026 年度设计供应商招募计划正式启动！</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-08-29</em></span></div>
+      <div class="desc">项目合作需求：负责乐其创新 2026 年度设计供应商招募计划正式启动！相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user23</span></span><span class="tm">111天前</span><span class="st"><i class="ft__like"></i>146</span><span class="st"><i class="ft__eye"></i>1625</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">青岛诚邑东硕贸易有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">小狗保温杯杯套设计</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-08-31</em></span></div>
+      <div class="desc">项目合作需求：负责小狗保温杯杯套设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user24</span></span><span class="tm">118天前</span><span class="st"><i class="ft__like"></i>125</span><span class="st"><i class="ft__eye"></i>960</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">旭博贸易（杭州）有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">电商平面设计师（长期兼职）</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-08-31</em></span></div>
+      <div class="desc">项目合作需求：负责电商平面设计师（长期兼职）相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user25</span></span><span class="tm">129天前</span><span class="st"><i class="ft__like"></i>121</span><span class="st"><i class="ft__eye"></i>471</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">沈阳新中兴石化有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">连锁加油站命名和 Slogan 文案任务 设计费 12800 元</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-09-30</em></span></div>
+      <div class="desc">项目合作需求：负责连锁加油站命名和 Slogan 文案任务 设计费 12800 元相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user26</span></span><span class="tm">131天前</span><span class="st"><i class="ft__like"></i>683</span><span class="st"><i class="ft__eye"></i>3427</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">北京诸小葛科技有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">AI 设计 / 插画师</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-07-31</em></span></div>
+      <div class="desc">项目合作需求：负责AI 设计 / 插画师相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user27</span></span><span class="tm">132天前</span><span class="st"><i class="ft__like"></i>791</span><span class="st"><i class="ft__eye"></i>4625</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">广州正政广告器材有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">视频剪辑兼职</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-07-13</em></span></div>
+      <div class="desc">项目合作需求：负责视频剪辑兼职相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user28</span></span><span class="tm">143天前</span><span class="st"><i class="ft__like"></i>119</span><span class="st"><i class="ft__eye"></i>3579</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">北京宙晴科技有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">企业项目宣传简介</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-07-07</em></span></div>
+      <div class="desc">项目合作需求：负责企业项目宣传简介相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user29</span></span><span class="tm">152天前</span><span class="st"><i class="ft__like"></i>145</span><span class="st"><i class="ft__eye"></i>1939</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">深圳市俊基电子有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">二次元游戏 二创人物设计</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-07-03</em></span></div>
+      <div class="desc">项目合作需求：负责二次元游戏 二创人物设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user30</span></span><span class="tm">161天前</span><span class="st"><i class="ft__like"></i>307</span><span class="st"><i class="ft__eye"></i>2275</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">成都蓝计划品牌设计有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">PPT 定制设计师长期合作</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-07-31</em></span></div>
+      <div class="desc">项目合作需求：负责PPT 定制设计师长期合作相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user31</span></span><span class="tm">172天前</span><span class="st"><i class="ft__like"></i>547</span><span class="st"><i class="ft__eye"></i>3021</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">山东省科创服饰有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">品牌 IDeverRAY「做个梦给你」系列心意礼盒全案设计</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-05-29</em></span></div>
+      <div class="desc">项目合作需求：负责品牌 IDeverRAY「做个梦给你」系列心意礼盒全案设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user32</span></span><span class="tm">195天前</span><span class="st"><i class="ft__like"></i>473</span><span class="st"><i class="ft__eye"></i>2442</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">义乌市丽茵服饰有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">家居加绒地板袜设计</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-05-31</em></span></div>
+      <div class="desc">项目合作需求：负责家居加绒地板袜设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user33</span></span><span class="tm">200天前</span><span class="st"><i class="ft__like"></i>666</span><span class="st"><i class="ft__eye"></i>2783</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">商丘暖佑儿童用品有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">符合家居美学与儿童认知的低饱和莫兰迪色系儿童插画设计</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-05-30</em></span></div>
+      <div class="desc">项目合作需求：负责符合家居美学与儿童认知的低饱和莫兰迪色系儿童插画设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user34</span></span><span class="tm">204天前</span><span class="st"><i class="ft__like"></i>312</span><span class="st"><i class="ft__eye"></i>2119</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">潮玩 IP 角色形象设计师｜原创角色 + 世界观 + 衍生形象</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-06-15</em></span></div>
+      <div class="desc">项目合作需求：负责潮玩 IP 角色形象设计师｜原创角色 + 世界观 + 衍生形象相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user35</span></span><span class="tm">204天前</span><span class="st"><i class="ft__like"></i>377</span><span class="st"><i class="ft__eye"></i>2220</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">商丘暖佑儿童用品有限公司</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">婴幼儿爬行垫图案设计师</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-05-30</em></span></div>
+      <div class="desc">项目合作需求：负责婴幼儿爬行垫图案设计师相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user36</span></span><span class="tm">207天前</span><span class="st"><i class="ft__like"></i>478</span><span class="st"><i class="ft__eye"></i>2775</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">商丘暖佑儿童用品有限公司</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">婴幼儿爬行垫图案设计</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-05-20</em></span></div>
+      <div class="desc">项目合作需求：负责婴幼儿爬行垫图案设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user37</span></span><span class="tm">207天前</span><span class="st"><i class="ft__like"></i>302</span><span class="st"><i class="ft__eye"></i>2219</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">厦门两万里文化传媒有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">海外视觉 /ui</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-05-31</em></span></div>
+      <div class="desc">项目合作需求：负责海外视觉 /ui相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user38</span></span><span class="tm">224天前</span><span class="st"><i class="ft__like"></i>246</span><span class="st"><i class="ft__eye"></i>1393</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">无锡创序文化传播科技有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">AI 广告视频设计师｜长期接单合作（合作招募）</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-06-30</em></span></div>
+      <div class="desc">项目合作需求：负责AI 广告视频设计师｜长期接单合作（合作招募）相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user39</span></span><span class="tm">232天前</span><span class="st"><i class="ft__like"></i>560</span><span class="st"><i class="ft__eye"></i>2895</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">重庆中渝旅体科技开发有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">“黑山小妖” 文创 IP 角色设计</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-04-10</em></span></div>
+      <div class="desc">项目合作需求：负责“黑山小妖” 文创 IP 角色设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user40</span></span><span class="tm">252天前</span><span class="st"><i class="ft__like"></i>783</span><span class="st"><i class="ft__eye"></i>4617</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">深圳市瑞帕特科技有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">车载支架 CMF 设计・仅出方案・定稿即结・急需</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-03-31</em></span></div>
+      <div class="desc">项目合作需求：负责车载支架 CMF 设计・仅出方案・定稿即结・急需相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user41</span></span><span class="tm">258天前</span><span class="st"><i class="ft__like"></i>175</span><span class="st"><i class="ft__eye"></i>1483</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥5k - 8k</span></div>
+      <div class="tt">智能便携疗愈设备工业设计</div>
+      <div class="meta"><span>项目：<em>广东/广州</em></span><span>截止时间 <em>2026-04-10</em></span></div>
+      <div class="desc">项目合作需求：负责智能便携疗愈设备工业设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user42</span></span><span class="tm">266天前</span><span class="st"><i class="ft__like"></i>117</span><span class="st"><i class="ft__eye"></i>1168</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">隐私发布</span><span class="salary">¥30k - 50k</span></div>
+      <div class="tt">车载支架 ID+CMF 一体化设计</div>
+      <div class="meta"><span>项目：<em>浙江/杭州</em></span><span>截止时间 <em>2026-04-30</em></span></div>
+      <div class="desc">项目合作需求：负责车载支架 ID+CMF 一体化设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user43</span></span><span class="tm">275天前</span><span class="st"><i class="ft__like"></i>167</span><span class="st"><i class="ft__eye"></i>1168</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">无锡创序文化传播科技有限公司</span><span class="salary">¥100k以上</span></div>
+      <div class="tt">AI 广告视频设计师｜长期接单合作（合作招募）</div>
+      <div class="meta"><span>项目：<em>广东/深圳</em></span><span>截止时间 <em>2026-03-31</em></span></div>
+      <div class="desc">项目合作需求：负责AI 广告视频设计师｜长期接单合作（合作招募）相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user44</span></span><span class="tm">293天前</span><span class="st"><i class="ft__like"></i>606</span><span class="st"><i class="ft__eye"></i>3404</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">深圳市境思贸易有限公司</span><span class="salary">¥1k - 3k</span></div>
+      <div class="tt">欧洲吸尘器 VI 设计</div>
+      <div class="meta"><span>项目：<em>河南/洛阳</em></span><span>截止时间 <em>2026-01-31</em></span></div>
+      <div class="desc">项目合作需求：负责欧洲吸尘器 VI 设计相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user45</span></span><span class="tm">314天前</span><span class="st"><i class="ft__like"></i>419</span><span class="st"><i class="ft__eye"></i>2623</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">杭州玖舟家居用品有限公司</span><span class="salary">¥8k - 9k</span></div>
+      <div class="tt">电商品牌 vi</div>
+      <div class="meta"><span>项目：<em>北京/北京</em></span><span>截止时间 <em>2026-01-20</em></span></div>
+      <div class="desc">项目合作需求：负责电商品牌 vi相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user46</span></span><span class="tm">328天前</span><span class="st"><i class="ft__like"></i>989</span><span class="st"><i class="ft__eye"></i>5324</span></div>
+    </div>
+    <div class="job-card">
+      <div class="hd"><span class="corp">芯球未来（福建）科技有限公司</span><span class="salary">¥3k - 4k</span></div>
+      <div class="tt">产品宣传小场景</div>
+      <div class="meta"><span>项目：<em>浙江/温州</em></span><span>截止时间 <em>2026-01-16</em></span></div>
+      <div class="desc">项目合作需求：负责产品宣传小场景相关设计工作，按品牌调性输出完整方案，交付源文件与规范文档。</div>
+      <div class="ft"><span class="user"><span class="av"></span><span>user47</span></span><span class="tm">342天前</span><span class="st"><i class="ft__like"></i>640</span><span class="st"><i class="ft__eye"></i>4220</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

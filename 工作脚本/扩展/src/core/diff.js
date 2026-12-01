@@ -31,6 +31,12 @@
     UNMATCHED: "unmatched",
     // 不是"错"，只是两边写法不同（18.50% 与 18.5）。数值一致，归并成一条提示。
     FORMAT: "format_only",
+    // 整列都在小幅变化（浏览数、评价数这种实时统计）。逐条报会淹掉真问题，
+    // 归并成一条"这一列在变，共 N 处"，既不隐瞒也不刷屏。
+    DRIFT: "value_drift",
+    // 名字对不上、内容一字不差：同一项两边写法不同（「扣非净利润(元)」/「扣非净利润(万元)」）。
+    // 这既不是漏录也不是多录，必须单独说，否则用户要自己把两条假差异对上。
+    RENAME: "key_name_mismatch",
   };
 
   const TYPE_CN = {
@@ -41,6 +47,8 @@
     duplicate: "重复记录",
     unmatched: "无法匹配",
     format_only: "只是写法不同",
+    value_drift: "整列在小幅变动",
+    key_name_mismatch: "名称对不上但内容一致",
   };
 
   /** 给界面分组用（老版本的四个 kind 仍然保留，避免面板和旧报告改不动） */
@@ -51,6 +59,8 @@
     duplicate: "duplicate",
     unmatched: "ambiguous",
     format_only: "format_only",
+    value_drift: "value_drift",
+    key_name_mismatch: "rename",
   };
 
   const cell = (rec, ci) => {
@@ -315,6 +325,54 @@
       });
     }
 
+    // ---------------- 名称对不上，但其实是同一条 ----------------
+    for (const r of m.renamed || []) {
+      const l = r.led;
+      const same = Number(r.same);
+      const total = Number(r.total);
+      const by = r.by ? `按「${r.by}」认出是同一条` : "";
+      let message;
+      let suggestion;
+      if (r.how === "secondary") {
+        message =
+          `名称对不上：网页「${clip(r.sysName, 24)}」，台账「${clip(r.ledName, 24)}」` +
+          `（${by}；另有 ${total - same} 项不一致，见下）`;
+        suggestion =
+          `把台账第${l.rowIndex}行的名称改成「${clip(r.sysName, 24)}」，` +
+          `其余对不上的格子按下面每一条改`;
+      } else {
+        message =
+          `网页写「${clip(r.sysName, 24)}」，台账写「${clip(r.ledName, 24)}」——` +
+          `名称不一致，但参与比对的 ${total} 项内容完全一样`;
+        suggestion =
+          `确认是不是同一项：是的话把台账第${l.rowIndex}行的名称改成「${clip(r.sysName, 24)}」。` +
+          `这不是漏录也不是多录，改成一致以后就不会再报`;
+      }
+      diffs.push({
+        type: TYPE.RENAME,
+        kind: KIND_OF.key_name_mismatch,
+        orderId: r.sysName || cell(r.sys, 0),
+        message,
+        suggestion,
+        needReview: true,
+        confidence: r.how === "secondary" ? 0.8 : 0.9,
+        field: {
+          name: keyName || "",
+          sysName: r.sysName || "",
+          ledName: r.ledName || "",
+          sysCi: keySysCi,
+          ledCi: keyLedCi,
+        },
+        evidence: {
+          system: systemEvidence(r.sys),
+          ledger: ledgerEvidence(l, keyLedCi, keyName),
+        },
+        systemOrder: r.sys,
+        ledgerOrder: l,
+        rename: { sysName: r.sysName, ledName: r.ledName, same, total, by: r.by || "", how: r.how || "" },
+      });
+    }
+
     // ---------------- 无法匹配（有疑似对象） ----------------
     const suspectBySys = new Map();
     for (const sp of m.suspects || []) suspectBySys.set(sp.sys, sp);
@@ -383,6 +441,101 @@
       });
     }
 
+    /**
+     * 整列小幅变动 = 疑似实时统计值（浏览数、评价数这种）。
+     *
+     * 判据：同一列里至少 5 处、且每一处两边的差的相对值都 ≤1%。
+     * 这时逐条列"字段不符"只会把真问题淹掉（豆瓣一次就 39 条），
+     * 所以归并成一条说明——差额、条数、涉及哪一列都写清楚，一样可复核。
+     * 只要有一处差得多（比如 9.0 写成 8.1），它就不会被并进来。
+     */
+    const driftAway = new Set();
+    const byField = new Map();
+    for (const d of diffs) {
+      if (d.type !== TYPE.FIELD) continue;
+      const name = (d.field && d.field.name) || "";
+      if (!name) continue;
+      const x = GD.columns.parseNum(d.systemValue);
+      const y = GD.columns.parseNum(d.ledgerValue);
+      if (x === null || y === null) continue;
+      const base = Math.max(Math.abs(x), Math.abs(y), 1);
+      if (!byField.has(name)) byField.set(name, []);
+      byField.get(name).push({ diff: d, x, y, rel: Math.abs(x - y) / base });
+    }
+
+    const drifted = [];
+    const rels = (list) => list.map((it) => it.rel).sort((a, b) => a - b);
+
+    /**
+     * 这一列是不是"实时计数"（评价人数 / 浏览量 / 收藏数…）。
+     *
+     * 这类列不该按"字段错误"逐条报：豆瓣一屏就有好几本的「评价人数」涨了几个，
+     * 页面上明明一切正常，报告里却像出错了。只要差得不多（≤10%），
+     * 合并成一条"这一列在变"就够，用户一眼就知道是什么。
+     */
+    const COUNTER_HINT = /(评价|评分人数|浏览|阅读|收藏|点赞|在看|观看|播放|访问|下载|人数|热度|人气|关注)/;
+
+    for (const [name, list] of byField) {
+      const counter = COUNTER_HINT.test(name);
+      // 计数列差 3 处就已经能看出规律；普通列仍要求 5 处，避免偶然碰巧
+      if (list.length < (counter ? 3 : 5)) continue;
+      const rs = rels(list);
+      const p90 = rs[Math.min(rs.length - 1, Math.floor(rs.length * 0.9))];
+      const maxRel = rs[rs.length - 1];
+      // 整列都在变：九成以上都只差一点点（≤5%），最大也不超过 10%。
+      // 这时才当"实时计数"归并；有一处差 90%（600 写成 60）就不符合，
+      // 它会老老实实留在"字段不符"里。
+      if (p90 > 0.05 || maxRel > 0.1) {
+        // 退一步：只把"确实像计数抖动"的那些并起来，其余照报。
+        // 计数列宽容到 10%（评价人数一天涨几个点很正常），普通列只宽容 1%。
+        const lim = counter ? 0.1 : 0.01;
+        const need = counter ? 3 : 5;
+        const tiny = list.filter((it) => it.rel <= lim);
+        if (tiny.length < need) continue;
+        for (const it of tiny) driftAway.add(it.diff);
+        drifted.push({
+          name,
+          count: tiny.length,
+          maxPct: (Math.max.apply(null, tiny.map((it) => it.rel)) * 100).toFixed(1),
+          sample: tiny.slice(0, 2).map((it) => `「${clip(it.diff.systemValue, 12)}」/「${clip(it.diff.ledgerValue, 12)}」`),
+        });
+        continue;
+      }
+      for (const it of list) driftAway.add(it.diff);
+      drifted.push({
+        name,
+        count: list.length,
+        maxPct: (maxRel * 100).toFixed(1),
+        sample: list.slice(0, 2).map((it) => `「${clip(it.diff.systemValue, 12)}」/「${clip(it.diff.ledgerValue, 12)}」`),
+      });
+    }
+
+    if (driftAway.size) {
+      const kept = [];
+      for (const d of diffs) if (!driftAway.has(d)) kept.push(d);
+      diffs.length = 0;
+      for (const d of kept) diffs.push(d);
+      for (const g of drifted) {
+        diffs.push({
+          type: TYPE.DRIFT,
+          kind: KIND_OF.value_drift,
+          orderId: `共 ${g.count} 处`,
+          field: { name: g.name, sysName: g.name, ledName: "", ledCi: -1 },
+          systemValue: "",
+          ledgerValue: "",
+          how: "number",
+          ruleNote: "整列都在小幅变化（疑似实时统计值），没有逐条列为差异",
+          needReview: false,
+          confidence: 0.8,
+          message:
+            `「${g.name}」这一列有 ${g.count} 处不同（如 ${g.sample.join("、")}），最大相差 ${g.maxPct}%，` +
+            `整列一起在变，像页面上的实时计数`,
+          suggestion: "这一列如果是随时会变的（浏览数、评价数），把它从核对字段里取消勾选；要逐个看就展开原始记录",
+          evidence: { system: null, ledger: null },
+        });
+      }
+    }
+
     const count = (t) => diffs.filter((d) => d.type === t).length;
     const stats = {
       systemCount: (m.stats && m.stats.sysCount) || 0,
@@ -395,8 +548,10 @@
       extraInLedger: count(TYPE.EXTRA),
       duplicate: count(TYPE.DUPLICATE),
       unmatched: count(TYPE.UNMATCHED),
+      renamed: count(TYPE.RENAME),
       // 数值一致、只差写法：单独计数，不进「字段错误」
       formatOnly: formatOnly.length,
+      valueDrift: count(TYPE.DRIFT),
       needReview: diffs.filter((d) => d.needReview).length,
       comparedFields: compare.length,
       comparedCells,

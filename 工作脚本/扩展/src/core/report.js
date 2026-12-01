@@ -650,9 +650,9 @@
       sheets.push({ name: "忘标注-该更新", rows, widths: [10, 18, 14, 24, 24, 52] });
     }
 
-    const doubt = result.diffs.filter((d) => d.kind === "ambiguous");
+    const doubt = result.diffs.filter((d) => d.kind === "ambiguous" || d.kind === "rename");
     if (doubt.length) {
-      const rows = [["工单号", "情况说明", "处理建议"]];
+      const rows = [["名称 / 工单号", "情况说明", "处理建议"]];
       for (const d of doubt) rows.push([d.orderId, d.message, d.suggestion]);
       sheets.push({ name: "存疑-待确认", rows, widths: [18, 62, 52] });
     }

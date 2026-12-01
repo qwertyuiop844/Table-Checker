@@ -223,6 +223,8 @@
         detector: "card",
         el,
         rows,
+        // rows[0] 是探测器自己拼的标签行，下游不要再猜表头
+        hasHeader: true,
         conf: verdict.conf,
         region: U.regionName(el) || "卡片区",
         cardCount: verdict.cards,

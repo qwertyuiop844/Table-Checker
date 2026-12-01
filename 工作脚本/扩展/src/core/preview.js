@@ -98,6 +98,7 @@
       revision: 0,
       startedAt: Date.now(),
       seq: 0,             // 手工补录编号 / 没有 rid 的兜底编号
+      droppedCols: [],    // 用户手动删掉的列名（采集再加回来也不显示、不参与核对）
     };
   }
 
@@ -500,23 +501,112 @@
     return { kept: pv.records.length, dropped: before - pv.records.length };
   }
 
+  /**
+   * 删掉一整列。
+   *
+   * 为什么不直接 splice 掉字段：cells 是**按位置**跟台账配对的（第 3 列对第 3 列），
+   * 删掉一格会让后面所有列整体左移，核对结果全错。
+   * 所以标记 dropped，取值时当空串——位置不错，这一列也不再参与比对。
+   *
+   * 名字要记进 pv.droppedCols：不记的话下一屏采集又把这列加回来，
+   * 用户删一次、滚一下又出现，等于没删。
+   */
+  function dropColumn(pv, name) {
+    const k = text(name);
+    if (!pv || !k) return { ok: false, why: "没有指定列名" };
+    if (!Array.isArray(pv.droppedCols)) pv.droppedCols = [];
+    if (pv.droppedCols.indexOf(k) < 0) pv.droppedCols.push(k);
+    let touched = 0;
+    for (const r of pv.records || []) {
+      for (const f of r.fields || []) {
+        if (text(f.k) === k && !f.dropped) {
+          f.dropped = true;
+          touched++;
+        }
+      }
+    }
+    recomputeDup(pv);
+    pv.revision++;
+    return { ok: true, touched, name: k };
+  }
+
+  /**
+   * 改列名。
+   *
+   * 卡片列表里有些数字旁边只有图标、没有文字，程序认不出它叫什么，
+   * 只能先叫「数值 1」「数值 2」。用户自己知道那是"浏览人数"，
+   * 改成台账里的叫法，列配对就能对上——不用等改代码。
+   *
+   * 必须改所有记录里的这个字段：只改表头不改数据，列会裂成两列。
+   */
+  function renameColumn(pv, from, to) {
+    const a = text(from);
+    const b = text(to);
+    if (!pv || !a || !b) return { ok: false, why: "列名不能为空" };
+    if (a === b) return { ok: true, renamed: 0, name: a };
+    if (fieldNames(pv).indexOf(b) >= 0) return { ok: false, why: `已经有「${b}」这一列了` };
+    let n = 0;
+    for (const r of pv.records || []) {
+      for (const f of r.fields || []) {
+        if (text(f.k) === a) {
+          f.k = b;
+          n++;
+        }
+      }
+    }
+    if (!n) return { ok: false, why: "没有这一列" };
+    if (Array.isArray(pv.droppedCols)) {
+      const i = pv.droppedCols.indexOf(a);
+      if (i >= 0) pv.droppedCols[i] = b;
+    }
+    pv.revision++;
+    return { ok: true, renamed: n, name: b };
+  }
+
+  /** 把删掉的列全部恢复（用户反悔时用） */
+  function restoreColumns(pv) {    if (!pv) return 0;
+    const n = (pv.droppedCols || []).length;
+    for (const r of pv.records || []) {
+      for (const f of r.fields || []) if (f.dropped) delete f.dropped;
+    }
+    pv.droppedCols = [];
+    pv.revision++;
+    return n;
+  }
+
+  function isDroppedCol(pv, name) {
+    const k = text(name);
+    return !!(k && pv && Array.isArray(pv.droppedCols) && pv.droppedCols.indexOf(k) >= 0);
+  }
+
   /** 活动记录 → 核对层认识的 order。softKey / rowIndex / source 都在 toOrder 里还原 */
   function toOrders(pv) {
     if (!GD.record || !GD.record.toOrder) return [];
+    const dropped = new Set((pv && pv.droppedCols) || []);
     return ((pv && pv.records) || [])
       .filter((r) => !r.deleted)
-      .map((r) => GD.record.toOrder(r))
+      .map((r) => {
+        if (!dropped.size) return GD.record.toOrder(r);
+        // 删掉的列置空再转：位置不变（不能 splice），但这一列不参与核对
+        const copy = Object.assign({}, r, {
+          fields: (r.fields || []).map((f) =>
+            dropped.has(text(f.k)) ? Object.assign({}, f, { v: "" }) : f
+          ),
+        });
+        return GD.record.toOrder(copy);
+      })
       .filter((o) => text(o.orderId) || (o.cells || []).some((c) => text(c)));
   }
 
   /** 表头：所有活动记录的字段名并集，按首次出现顺序，预览表格按它出列 */
   function fieldNames(pv) {
+    const dropped = new Set((pv && pv.droppedCols) || []);
     const names = [];
     for (const r of (pv && pv.records) || []) {
       if (r.deleted) continue;
       for (const f of r.fields || []) {
         const k = text(f.k);
-        if (k && names.indexOf(k) < 0) names.push(k);
+        if (k && !dropped.has(k) && names.indexOf(k) < 0) names.push(k);
       }
     }
     return names;
@@ -553,6 +643,10 @@
     recollect,
     toOrders,
     fieldNames,
+    dropColumn,
+    renameColumn,
+    restoreColumns,
+    isDroppedCol,
     describe,
     recomputeDup,
     signatureOf,

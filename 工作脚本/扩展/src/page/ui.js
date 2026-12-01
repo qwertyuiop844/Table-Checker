@@ -123,6 +123,7 @@
     .row .v.empty { color: var(--faint); }
     .row .v.warn { color: #b26a00; }
     .row .v.alarm { color: var(--danger, #d93026); font-weight: 600; }
+    .row .v.on { color: #1D9E75; }
     .mini-btn {
       flex: none; height: 26px; padding: 0 10px; border-radius: 6px;
       border: 1px solid #c9cdd4; background: #fff; color: #1f2329;
@@ -308,6 +309,8 @@
     ambiguous: "无法匹配",
     duplicate: "重复记录",
     format_only: "写法不同",
+    value_drift: "整列在变",
+    rename: "名称对不上",
   };
 
   /** 低于这个置信度放进「疑似」区，不混进主列表 */
@@ -345,7 +348,24 @@
     btnMin.title = "收起成一条（不挡系统按钮）";
     const btnClose = el("button", "btn x", "×");
     btnClose.title = "关闭（不再读取页面）";
-    hd.append(el("div", "dot"), el("h2", null, "表格核对助手"), el("div", "ver", "v0.10.0"), btnMin, btnClose);
+    // 版本号从 manifest 里读，不写死。
+    // 以前这里是硬编码的 "v0.11.0"，升了版界面还显示旧号，根本分不清到底刷新没刷新。
+    let ver = "";
+    try {
+      const mv = global.chrome && chrome.runtime && chrome.runtime.getManifest
+        ? chrome.runtime.getManifest().version
+        : "";
+      if (mv) ver = "v" + mv;
+    } catch (e) {
+      ver = "";
+    }
+    hd.append(
+      el("div", "dot"),
+      el("h2", null, "表格核对助手"),
+      el("div", "ver", ver || "v?"),
+      btnMin,
+      btnClose
+    );
 
     const body = el("div", "body");
 
@@ -361,7 +381,10 @@
     const btnRescan = el("button", "mini-btn", "重新识别");
     const btnReset = el("button", "mini-btn", "清空");
     btnReset.title = "清空本轮已识别记录，换筛选或换表时用";
-    rowPage.append(el("div", "k", "本页"), lblPage, btnReset, btnRescan);
+    // 长列表/虚拟列表自己滚一遍：用户手滑多快都不影响读全
+    const btnSweep = el("button", "mini-btn", "自动读全表");
+    btnSweep.title = "替你按屏滚到底读一遍，读完把页面滚回原来的位置";
+    rowPage.append(el("div", "k", "本页"), lblPage, btnReset, btnRescan, btnSweep);
 
     // 采集行：这一屏是谁读出来的、有没有漏、自动识别还开着没有
     const rowScan = el("div", "row");
@@ -593,6 +616,7 @@
     });
     btnPick.addEventListener("click", () => h.onPickLedger && h.onPickLedger());
     btnRescan.addEventListener("click", () => h.onRescan && h.onRescan());
+    btnSweep.addEventListener("click", () => h.onSweep && h.onSweep());
     btnReset.addEventListener("click", () => h.onReset && h.onReset());
     btnRun.addEventListener("click", () => h.onRun && h.onRun());
     btnFinalize.addEventListener("click", () => h.onFinalize && h.onFinalize());
@@ -833,6 +857,17 @@
           : "停止自动识别：页面再变也不会自动重扫";
       },
 
+      /** 自动滚读中：按钮变成"停止读取"，点一下就中断 */
+      setSweeping(on) {
+        const busy = Boolean(on);
+        btnSweep.textContent = busy ? "停止读取" : "自动读全表";
+        btnSweep.classList.toggle("off", busy);
+        btnSweep.title = busy
+          ? "正在按屏滚动读取，点一下立刻停"
+          : "替你按屏滚到底读一遍，读完把页面滚回原来的位置";
+        btnSweep.disabled = false; // 忙的时候也要能点，否则停不下来
+      },
+
       /**
        * 比对列说明。title 里放完整的"台账列 ↔ 系统列（按什么配的）"，
        * 鼠标悬停能看全，免得推错了用户还不知道它比了什么。
@@ -954,6 +989,7 @@
           field_mismatch: diffs.filter((d) => d.kind === "field_mismatch").length,
           duplicate: diffs.filter((d) => d.kind === "duplicate").length,
           ambiguous: diffs.filter((d) => d.kind === "ambiguous").length,
+          rename: diffs.filter((d) => d.kind === "rename").length,
         };
         const chips = el("div", "chips");
         if (s && s.same) chips.appendChild(el("span", "chip", `一致 ${s.same}`));
@@ -962,6 +998,7 @@
           ["missing_in_system", "del", "忘删"],
           ["field_mismatch", "mark", "字段错误"],
           ["duplicate", "doubt", "重复"],
+          ["rename", "doubt", "名称对不上"],
           ["ambiguous", "doubt", "无法匹配"],
         ];
         for (const [k, cls, label] of chipDefs) {

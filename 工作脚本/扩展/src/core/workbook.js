@@ -181,8 +181,11 @@
       orderCount: 0,
     };
 
-    model.keyGuess = suggestKey(model);
+    // records 必须先算：suggestKey 在"没有唯一编号列"时会退到
+    // 「两列拼起来够不够唯一」那一步，那里要按 records 实际去重，
+    // 而这时 records 还没赋值就会崩（工单表因为有编号列提前 return，一直没暴露）。
     model.records = rowsToRecords(model);
+    model.keyGuess = suggestKey(model);
     model.orderCount = model.records.length;
 
     // 表级提示
@@ -264,6 +267,26 @@
         fields: [best.ci],
         name: best.name,
         reason: "列名像编号，且几乎没有重复",
+        candidates: candidatesOf(business),
+      };
+    }
+
+    /**
+     * 列名像"名称/标题"的文本列，只要重复不多（≥90% 唯一），就该优先当键。
+     *
+     * 这一条专治豆瓣那种表：书名 58/60 唯一（有两本书重名），而「评价人数」
+     * 60/60 唯一 —— 只看"唯一率"就会挑评价人数当编号，等于"按人数认书"，
+     * 结果一条都对不上。人眼一眼就知道该按书名认。
+     */
+    const nameLike = business.filter(
+      (c) => c.role === "subject" && c.type !== "long" && c.uniqueRate >= 0.9 && c.filled >= 2
+    );
+    if (nameLike.length) {
+      const best = nameLike.sort((a, b) => b.uniqueRate - a.uniqueRate || b.filled - a.filled)[0];
+      return {
+        fields: [best.ci],
+        name: best.name,
+        reason: "这一列是名称/标题，且几乎没有重复",
         candidates: candidatesOf(business),
       };
     }
