@@ -85,6 +85,6 @@ chore: 项目首次入库（桌面版 + Edge 扩展版）
 
 ## 当前状态
 
-- 仓库：https://github.com/qwertyuiop844/Table-Checker
+- 仓库：https://github.com/zhao-hx7256/Table-Checker
 - 发布分支：`main`
 - 已入库：约 320 个文件，约 1.6 MB（不含测试 profile）

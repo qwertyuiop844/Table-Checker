@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>表格核对助手 · 作品集</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --line: #e4e7ec;
+    --ink: #1a1d21; --ink2: #5a6169; --ink3: #8b929b;
+    --brand: #1a5fb4; --brand-bg: #eef5ff;
+    --ok: #1a7f43; --warn: #b35c00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--brand); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .nav { position: sticky; top: 0; z-index: 50; background: rgba(255,255,255,.94);
+         backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .nav-in { max-width: 1080px; margin: 0 auto; padding: 0 28px; height: 58px;
+            display: flex; align-items: center; gap: 26px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; color: var(--ink); }
+  .brand:hover { text-decoration: none; }
+  .brand i { width: 26px; height: 26px; border-radius: 7px; display: block; flex: none;
+             background: linear-gradient(145deg, #2b74cf, #1a5fb4); position: relative; }
+  .brand i::after { content: ""; position: absolute; left: 7px; top: 8px; width: 11px; height: 6px;
+                    border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg); }
+  .nav-links { display: flex; gap: 22px; margin-left: auto; font-size: 14px; }
+  .nav-links a { color: var(--ink2); }
+  .nav-links a:hover { color: var(--brand); text-decoration: none; }
+
+  main { max-width: 1080px; margin: 0 auto; padding: 0 28px 90px; }
+
+  /* ---------- Hero ---------- */
+  .hero { padding: 56px 0 8px; max-width: 800px; }
+  .hero h1 { font-size: 34px; line-height: 1.32; margin: 0 0 16px; letter-spacing: -.02em; font-weight: 650; }
+  .hero h1 span { color: var(--brand); }
+  .hero p { margin: 0; font-size: 16px; line-height: 1.82; color: var(--ink2); max-width: 720px; }
+  .cta { display: flex; gap: 11px; margin-top: 26px; flex-wrap: wrap; }
+  .cta a {
+    height: 42px; padding: 0 20px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 7px; font-size: 14.5px; border: 1px solid var(--brand);
+    color: var(--brand); background: #fff; font-weight: 500;
+  }
+  .cta a:hover { text-decoration: none; background: var(--brand-bg); }
+  .cta a.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .cta a.primary:hover { background: #17539e; }
+  .cta a.ghost { border-color: var(--line); color: var(--ink2); }
+  .cta a.ghost:hover { background: #f8f9fb; color: var(--ink); }
+
+  /* ---------- 数字条 ---------- */
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
+    background: var(--line); border: 1px solid var(--line); border-radius: 10px;
+    overflow: hidden; margin: 38px 0 52px;
+  }
+  .stat { background: var(--card); padding: 18px 20px; }
+  .stat .n { font-size: 23px; font-weight: 650; letter-spacing: -.02em; color: var(--ink); }
+  .stat .n small { font-size: 13px; font-weight: 500; color: var(--ink3); margin-left: 2px; }
+  .stat .l { font-size: 12.6px; color: var(--ink2); margin-top: 3px; }
+  .stat .s { font-size: 11.6px; color: var(--ink3); margin-top: 2px; }
+
+  /* ---------- 章节 ---------- */
+  .sec { margin: 0 0 54px; }
+  .sec-t {
+    font-size: 12px; letter-spacing: .1em; color: var(--ink3);
+    margin: 0 0 12px;
+  }
+  .sec h2 { font-size: 21px; margin: 0 0 18px; letter-spacing: -.01em; font-weight: 650; }
+
+  /* 问题 → 做法 */
+  .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .flow .item {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px;
+  }
+  .flow .item .k { font-size: 12px; color: var(--brand); font-weight: 600; letter-spacing: .04em; }
+  .flow .item h3 { font-size: 15.5px; margin: 7px 0 8px; font-weight: 600; }
+  .flow .item p { margin: 0; font-size: 13.6px; line-height: 1.78; color: var(--ink2); }
+
+  /* 三个入口 */
+  .entries { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .entry {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 22px; display: flex; flex-direction: column; transition: border-color .15s, box-shadow .15s;
+  }
+  .entry:hover { border-color: #c3d3e8; box-shadow: 0 4px 18px rgba(22,40,70,.06); text-decoration: none; }
+  .entry .tag {
+    font-size: 11.5px; color: var(--brand); background: var(--brand-bg);
+    align-self: flex-start; padding: 2px 8px; border-radius: 4px; margin-bottom: 11px;
+  }
+  .entry h3 { font-size: 16px; margin: 0 0 7px; color: var(--ink); font-weight: 600; }
+  .entry p { margin: 0 0 14px; font-size: 13.5px; line-height: 1.75; color: var(--ink2); flex: 1; }
+  .entry .go { font-size: 13.5px; color: var(--brand); font-weight: 500; }
+
+  /* 判断清单 */
+  .judge { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 10px;
+           overflow: hidden; background: var(--card); }
+  .judge .row { display: grid; grid-template-columns: 250px 1fr; gap: 26px;
+                padding: 20px 24px; border-bottom: 1px solid var(--line); }
+  .judge .row:last-child { border-bottom: 0; }
+  .judge .claim { font-size: 14.5px; font-weight: 600; line-height: 1.6; }
+  .judge .claim em {
+    display: block; font-style: normal; font-size: 12.2px; font-weight: 400;
+    color: var(--warn); margin-top: 5px; line-height: 1.6;
+  }
+  .judge .why { font-size: 13.7px; line-height: 1.8; color: var(--ink2); }
+  .judge .why b { color: var(--ink); font-weight: 600; }
+  .judge code {
+    background: #f1f4f8; padding: 1px 5px; border-radius: 3px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 12.4px; color: #1f3a5f;
+  }
+
+  /* 项目信息 */
+  .info { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px;
+          background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .info > div { background: var(--card); padding: 15px 20px; }
+  .info .k { font-size: 12.3px; color: var(--ink3); margin-bottom: 3px; }
+  .info .v { font-size: 14px; color: var(--ink); line-height: 1.65; }
+  .info .v a { margin-right: 12px; }
+
+  .foot { margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
+          font-size: 13px; color: var(--ink3); display: flex; gap: 18px; flex-wrap: wrap; }
+  .foot a { color: var(--ink2); }
+
+  @media (max-width: 900px) {
+    .hero { padding: 34px 0 4px; }
+    .hero h1 { font-size: 26px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .flow, .entries { grid-template-columns: 1fr; }
+    .judge .row { grid-template-columns: 1fr; gap: 8px; }
+    .info { grid-template-columns: 1fr; }
+    main { padding: 0 16px 60px; }
+    .nav-in { padding: 0 16px; gap: 14px; }
+    .nav-links { gap: 14px; font-size: 13px; }
+  }
+
+  @media (max-width: 760px) {
+    .nav-in { gap: 10px; padding: 0 12px; }
+    .brand { flex: none; white-space: nowrap; font-size: 14px; }
+    .nav-links { gap: 12px; overflow-x: auto; white-space: nowrap; font-size: 12.5px; }
+    .nav-links a { white-space: nowrap; flex: none; }
+    .nav-links::-webkit-scrollbar { height: 0; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-in">
+    <a class="brand" href="index.html"><i></i>表格核对助手</a>
+    <div class="nav-links">
+      <a href="demo/index.html">在线演示</a>
+      <a href="prd.html">需求文档</a>
+      <a href="eval.html">评测报告</a>
+      <a href="product.html">安装使用</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+
+  <section class="hero">
+    <h1>网页上的列表，和你的 Excel 台账<br><span>逐条对一遍</span></h1>
+    <p>
+      一个 Edge 扩展。每天要做的核对——新工单有没有录进台账、办结的有没有删掉、状态有没有改对——
+      从「人眼扫二十分钟」变成「机器列出来，你只看它指着的那几行」。
+    </p>
+    <div class="cta">
+      <a class="primary" href="demo/index.html">在线演示（可点击）</a>
+      <a href="prd.html">需求文档</a>
+      <a href="eval.html">评测报告</a>
+      <a class="ghost" href="product.html">安装使用</a>
+    </div>
+  </section>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="n">18,159<small>行</small></div>
+      <div class="l">实现代码</div>
+      <div class="s">另有 53 个测试文件</div>
+    </div>
+    <div class="stat">
+      <div class="n">685<small>项</small></div>
+      <div class="l">自动化测试</div>
+      <div class="s">全绿才打包</div>
+    </div>
+    <div class="stat">
+      <div class="n">50<small>条</small></div>
+      <div class="l">人工标注评测集</div>
+      <div class="s">9 类版式，全部新造</div>
+    </div>
+    <div class="stat">
+      <div class="n">82<small>%</small></div>
+      <div class="l">端到端可用（规则层）</div>
+      <div class="s">改造前 12%</div>
+    </div>
+  </div>
+
+  <section class="sec">
+    <p class="sec-t">它解决什么问题</p>
+    <h2>不是「AI 帮你填表」，是「替你把该看的地方圈出来」</h2>
+    <div class="flow">
+      <div class="item">
+        <div class="k">问题</div>
+        <h3>漏在三个地方</h3>
+        <p>系统里新增的单没录进台账；已办结的还挂在台账上；状态改了但台账没跟着改。
+           每一类都不难查，难的是每天查、一条不漏。</p>
+      </div>
+      <div class="item">
+        <div class="k">做法</div>
+        <h3>读 → 你确认 → 再比</h3>
+        <p>只读你正在看的那一页，读完先把「我读到了什么」摆给你确认，你点了确认才进入比对。
+           工具不替你点按钮，也不改系统里的数据。</p>
+      </div>
+      <div class="item">
+        <div class="k">产出</div>
+        <h3>每条都带证据</h3>
+        <p>不报「有问题」，而是报「第 10 行 GD20241126007，网页是已办结、台账是处理中，
+           建议把台账改成已办结」。能直接照着改。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <p class="sec-t">可以点进去看</p>
+    <h2>三份材料，都不需要安装任何东西</h2>
+    <div class="entries">
+      <a class="entry" href="demo/index.html">
+        <span class="tag">可交互</span>
+        <h3>在线演示</h3>
+        <p>在模拟的政务工单系统里，用真实面板跑完整流程。面板加载的是发布包里的同一份代码，不是截图。</p>
+        <span class="go">点开就能用 →</span>
+      </a>
+      <a class="entry" href="prd.html">
+        <span class="tag">918 行</span>
+        <h3>需求文档</h3>
+        <p>按大厂 AI 产品 PRD 的九要素写：价值、需求、流程、选型、提示词、数据集、评测、效果保障、边界。</p>
+        <span class="go">读 PRD →</span>
+      </a>
+      <a class="entry" href="eval.html">
+        <span class="tag">50 条标注</span>
+        <h3>评测报告</h3>
+        <p>9 类版式、50 条人工标注，规则层与视觉模型层同台对比。规则 82%，模型 62%（清洗后 86%）。</p>
+        <span class="go">看结果 →</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="sec">
+    <p class="sec-t">几个关键判断</p>
+    <h2>这个产品里，最花时间的不是写代码</h2>
+    <div class="judge">
+
+      <div class="row">
+        <div class="claim">
+          96% 的代码不用大模型
+          <em>代价：遇到全新版式时召回下降，靠视觉兜底补</em>
+        </div>
+        <div class="why">
+          编号、金额、日期的比对是确定性的，模型只会引入不确定性——同样的输入，今天对、明天可能就不对。
+          模型只留在三处：无标签卡片的语义识别、一句话转成规则、从没见过的新版式。
+          <b>能算清楚的，就别让模型猜。</b>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="claim">
+          先让人确认，再下结论
+          <em>代价：用户要多点两下</em>
+        </div>
+        <div class="why">
+          采少了就比对，会把「还没翻到的页」全报成「该删没删」——这正是用户最怕的假差异，
+          被坑两次就再也不会打开这个工具。所以流程里硬插一步：先给预览，你确认了才判。
+          面板上也会直说「页面共 2 页，已识别 1 页，还有 1 页没翻」。
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="claim">
+          模型把「2314人评价」原样抄下来，我改的是比对层
+          <em>代价：比对层多一层清洗逻辑</em>
+        </div>
+        <div class="why">
+          提示词要求<b>逐字照抄</b>——这是保真，出了错能回溯到网页原文。
+          但台账要的是纯数字，两边冲突，12 处假差异就是这么来的。
+          两种修法：改提示词让模型顺手清洗（模型改了什么，你查不出来），
+          或是在比对层剥掉计数后缀（改了什么，代码里写着）。我选后者，端到端从 62% 到 86%。
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="claim">
+          面板必须敢说「没比对」
+          <em>代价：多一个统计字段，多一次判断</em>
+        </div>
+        <div class="why">
+          有一版因为月份列没配上，一格都没比，面板却显示「全部对上」。
+          对用户来说，<b>假通过比报错危险得多</b>——他会以为自己查过了。
+          现在比对列为 0 时，面板只能说「只对上了行，内容没有比」。
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section class="sec">
+    <p class="sec-t">项目信息</p>
+    <h2>这是一个独立完成的项目</h2>
+    <div class="info">
+      <div>
+        <div class="k">形态</div>
+        <div class="v">Edge MV3 扩展 · 纯本地运行 · 无服务端</div>
+      </div>
+      <div>
+        <div class="k">周期</div>
+        <div class="v">2026 年 11 月 — 12 月</div>
+      </div>
+      <div>
+        <div class="k">角色</div>
+        <div class="v">需求、交互、实现、测试、评测、上架材料</div>
+      </div>
+      <div>
+        <div class="k">技术</div>
+        <div class="v">Shadow DOM 面板 · 确定性比对引擎 · 自研 xlsx 解析 · 视觉兜底</div>
+      </div>
+      <div>
+        <div class="k">其他材料</div>
+        <div class="v">
+          <a href="prd.html">PRD 九要素</a>
+          <a href="eval.html">评测报告</a>
+          <a href="product.html">安装说明</a>
+        </div>
+      </div>
+      <div>
+        <div class="k">源码</div>
+        <div class="v"><a href="https://github.com/zhao-hx7256/Table-Checker">GitHub · Table-Checker</a></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">
+    <a href="demo/index.html">在线演示</a>
+    <a href="prd.html">需求文档</a>
+    <a href="eval.html">评测报告</a>
+    <a href="product.html">安装使用</a>
+    <a href="privacy.html">隐私政策</a>
+  </div>
+
+</main>
+</body>
+</html>

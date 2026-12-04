@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在线演示 · 表格核对助手</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --card: #fff;
+    --line: #e4e7ec;
+    --ink: #1a1d21;
+    --ink2: #5a6169;
+    --ink3: #8b929b;
+    --brand: #1a5fb4;
+    --brand-bg: #eef5ff;
+    --ok: #1a7f43;
+    --warn: #b35c00;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--brand); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* ---------- 顶部导航 ---------- */
+  .nav {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(255,255,255,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav-in {
+    max-width: 1360px; margin: 0 auto; padding: 0 28px;
+    height: 58px; display: flex; align-items: center; gap: 26px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; color: var(--ink); }
+  .brand:hover { text-decoration: none; }
+  .brand i {
+    width: 26px; height: 26px; border-radius: 7px; display: block; flex: none;
+    background: linear-gradient(145deg, #2b74cf, #1a5fb4);
+    position: relative;
+  }
+  .brand i::after {
+    content: ""; position: absolute; left: 7px; top: 8px;
+    width: 11px; height: 6px; border-left: 2px solid #fff; border-bottom: 2px solid #fff;
+    transform: rotate(-45deg);
+  }
+  .nav-links { display: flex; gap: 22px; margin-left: auto; font-size: 14px; }
+  .nav-links a { color: var(--ink2); }
+  .nav-links a:hover { color: var(--brand); text-decoration: none; }
+  .nav-links a.on { color: var(--brand); font-weight: 500; }
+
+  main { max-width: 1360px; margin: 0 auto; padding: 24px 28px 70px; }
+
+  /* ---------- 标题区 ---------- */
+  .head { max-width: 1020px; }
+  h1 { font-size: 23px; line-height: 1.4; margin: 0 0 7px; letter-spacing: -.01em; }
+  .lead { margin: 0; color: var(--ink2); font-size: 14px; line-height: 1.65; }
+  .trust {
+    margin: 9px 0 0; font-size: 12.6px; color: #6b7280; line-height: 1.65;
+  }
+  .trust b { color: var(--brand); font-weight: 600; }
+  .trust code {
+    background: #eef3f9; padding: 1px 5px; border-radius: 3px;
+    font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 11.8px;
+  }
+
+  /* ---------- 步骤 ---------- */
+  .steps { display: flex; gap: 9px; margin: 10px 0 0; flex-wrap: wrap; }
+  .step {
+    flex: 1 1 230px; background: var(--card); border: 1px solid var(--line); border-radius: 7px;
+    padding: 8px 12px; display: flex; gap: 9px; align-items: center;
+  }
+  .step .n {
+    flex: none; width: 19px; height: 19px; border-radius: 50%; background: var(--brand-bg);
+    color: var(--brand); font-size: 11.5px; font-weight: 600;
+    display: grid; place-items: center;
+  }
+  .step .t { font-size: 13px; font-weight: 500; line-height: 1.5; }
+  .step .t em { font-style: normal; color: var(--ink3); font-weight: 400; font-size: 12.3px; }
+
+  .autorun { display: flex; align-items: center; gap: 12px; margin: 13px 0 0; flex-wrap: wrap; }
+  .autorun button {
+    height: 31px; padding: 0 15px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--brand); background: var(--brand); color: #fff;
+    font-size: 12.8px; font-family: inherit;
+  }
+  .autorun button:hover:not(:disabled) { background: #17539e; border-color: #17539e; }
+  .autorun button:disabled { background: #e8ecf2; border-color: #dfe3ea; color: #9aa3ae; cursor: default; }
+  .autorun span { font-size: 12.2px; color: var(--ink3); }
+
+  /* ---------- 浏览器外壳 ---------- */
+  .browser {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    overflow: hidden; box-shadow: 0 6px 26px rgba(22,40,70,.07);
+  }
+  .chrome {
+    height: 42px; background: #f2f4f7; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 12px; padding: 0 14px;
+  }
+  .dots { display: flex; gap: 6px; flex: none; }
+  .dots span { width: 9px; height: 9px; border-radius: 50%; background: #d3d8e0; display: block; }
+  .addr {
+    flex: 1; height: 26px; background: #fff; border: 1px solid #e4e7ec; border-radius: 13px;
+    display: flex; align-items: center; gap: 7px; padding: 0 12px;
+    font-size: 12.5px; color: #6b7280; overflow: hidden; white-space: nowrap;
+  }
+  .addr .lock { width: 9px; height: 9px; border: 1.5px solid #9aa3ae; border-radius: 2px; flex: none; }
+  .addr .tag {
+    margin-left: auto; font-size: 11px; color: var(--warn); background: #fff6e8;
+    border: 1px solid #f3e0c2; border-radius: 3px; padding: 0 6px; flex: none;
+  }
+  .ext-btn {
+    flex: none; width: 30px; height: 30px; border-radius: 7px; border: 1px solid #dfe3ea;
+    background: #fff; cursor: pointer; display: grid; place-items: center; padding: 0;
+    position: relative;
+  }
+  .ext-btn:hover { background: #f7f9fc; border-color: #c9d3e2; }
+  .ext-btn i {
+    width: 15px; height: 15px; border-radius: 4px; display: block;
+    background: linear-gradient(145deg, #2b74cf, #1a5fb4); position: relative;
+  }
+  .ext-btn i::after {
+    content: ""; position: absolute; left: 3.5px; top: 4px;
+    width: 8px; height: 4px; border-left: 1.6px solid #fff; border-bottom: 1.6px solid #fff;
+    transform: rotate(-45deg);
+  }
+  .ext-btn::after {
+    content: "表格核对助手"; position: absolute; top: 34px; right: 0;
+    background: #2b3038; color: #fff; font-size: 11px; line-height: 1;
+    padding: 6px 9px; border-radius: 4px; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity .15s;
+  }
+  .ext-btn:hover::after { opacity: 1; }
+
+  .stage { position: relative; background: #f0f2f5; }
+  iframe { display: block; width: 100%; border: 0; height: clamp(700px, calc(100vh - 200px), 930px); }
+
+  .boot {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    background: #f0f2f5; font-size: 13.5px; color: var(--ink3); gap: 10px;
+    text-align: center; padding: 24px;
+  }
+  .boot.gone { display: none; }
+  .boot .err { color: #b42318; font-family: ui-monospace, Consolas, monospace; font-size: 12px; max-width: 620px; }
+
+  /* ---------- 答案表 ---------- */
+  .answer { margin-top: 40px; }
+  h2 { font-size: 18.5px; margin: 0 0 6px; }
+  .sub { color: var(--ink2); font-size: 14px; margin: 0 0 16px; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 9px 13px; text-align: left; vertical-align: top; }
+  th { background: #f8f9fb; font-weight: 500; color: var(--ink2); font-size: 13px; }
+  td code {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
+    background: #f4f6f9; padding: 1px 5px; border-radius: 3px;
+  }
+  .pill {
+    display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px;
+    white-space: nowrap;
+  }
+  .pill.miss { background: #fdecea; color: #b42318; }
+  .pill.extra { background: #fff6e8; color: var(--warn); }
+  .pill.diff { background: #eef5ff; color: var(--brand); }
+
+  .cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 22px; margin-top: 34px; align-items: start; }
+  .panel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px;
+  }
+  .panel h3 { font-size: 15px; margin: 0 0 10px; }
+  .panel p { margin: 0 0 10px; font-size: 13.8px; color: var(--ink2); line-height: 1.8; }
+  .panel p:last-child { margin-bottom: 0; }
+  .panel ul { margin: 0; padding-left: 18px; font-size: 13.8px; color: var(--ink2); line-height: 1.9; }
+  .panel li::marker { color: #b9c0ca; }
+
+  .foot { margin-top: 46px; padding-top: 22px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--ink3); }
+  .foot a { margin-right: 18px; }
+
+  @media (max-width: 1080px) {
+    .steps { grid-template-columns: 1fr; }
+    .cols { grid-template-columns: 1fr; }
+    main { padding: 18px 16px 60px; }
+    .nav-in { padding: 0 16px; gap: 14px; }
+    .nav-links { gap: 14px; font-size: 13px; }
+  }
+
+  .tip { margin: 8px 0 0; font-size: 12.8px; color: var(--ink3); line-height: 1.7; }
+  #mobileTip { display: none; color: #8a5a1a; }
+  @media (max-width: 1080px) {
+    #mobileTip { display: block; }
+  }
+
+  @media (max-width: 760px) {
+    .nav-in { gap: 10px; padding: 0 12px; }
+    .brand { flex: none; white-space: nowrap; font-size: 14px; }
+    .nav-links { gap: 12px; overflow-x: auto; white-space: nowrap; font-size: 12.5px; }
+    .nav-links a { white-space: nowrap; flex: none; }
+    .nav-links::-webkit-scrollbar { height: 0; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-in">
+    <a class="brand" href="../index.html"><i></i>表格核对助手</a>
+    <div class="nav-links">
+      <a href="index.html" class="on">在线演示</a>
+      <a href="../prd.html">需求文档</a>
+      <a href="../eval.html">评测报告</a>
+      <a href="../product.html">安装使用</a>
+      <a href="../index.html">项目首页</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <header class="head">
+    <h1>在一个模拟的政务工单系统里，完整走一遍核对</h1>
+    <p class="lead">
+      网页上是 18 条工单，Excel 台账里也是 18 条，但不是同一批。点几下，看它把两边的漏录、忘删、状态不一致逐条挑出来。
+    </p>
+    <p class="trust">
+      <b>这不是截图，也不是重画的界面。</b>面板加载的是发布包里的同一份 <code>src/*.js</code>（33 个文件，与上架版本一致），
+      只把浏览器专有的 <code>chrome.storage</code> 换成页面内的内存实现。按 <code>F12</code> 可在面板的影子 DOM 里看到真实节点。
+    </p>
+    <div class="autorun">
+      <button id="autoBtn" type="button">一键走完整流程</button>
+      <span>自动按下面三步点一遍，约 12 秒；想自己动手就别点它。</span>
+    </div>
+  </header>
+
+
+  <p class="tip" id="mobileTip">当前窗口偏窄，演示区域会被压缩。建议在电脑上打开，或把窗口拉宽。</p>
+
+  <div class="browser">
+    <div class="chrome">
+      <div class="dots"><span></span><span></span><span></span></div>
+      <div class="addr">
+        <span class="lock"></span>
+        ggfw.example.gov.cn/order/list
+        <span class="tag">模拟系统</span>
+      </div>
+      <button class="ext-btn" id="extBtn" title="表格核对助手 · 点击打开/收起面板"><i></i></button>
+    </div>
+    <div class="stage">
+      <iframe id="sys" src="system.html" title="模拟业务系统"></iframe>
+      <div class="boot" id="boot"><div>正在加载扩展…</div></div>
+    </div>
+  </div>
+
+  <p class="tip">
+    面板挡住表格时，按住它顶部的标题条可以拖到别处；右上角的扩展图标能收起再展开。
+  </p>
+
+  <div class="steps">
+    <div class="step">
+      <div class="n">1</div>
+      <div class="t">点「采集本页并预览」<em>，在预览里点确认</em></div>
+    </div>
+    <div class="step">
+      <div class="n">2</div>
+      <div class="t">翻到第 2 页<em>，它自己跟读</em></div>
+    </div>
+    <div class="step">
+      <div class="n">3</div>
+      <div class="t">点「翻完了，去确认」<em>，再点「进入核对」</em></div>
+    </div>
+  </div>
+
+  <section class="answer">
+    <h2>这次演示埋了 4 处差异，你可以逐条核对</h2>
+    <p class="sub">
+      示例台账里有 18 条工单，页面上也有 18 条，但不是同一批。工具应该不多不少地找出下面这 4 处——
+      如果它报出别的，那就是误报。
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:96px">类型</th>
+          <th style="width:158px">工单编号</th>
+          <th>网页上的值</th>
+          <th>台账里的值</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill miss">漏录</span></td>
+          <td><code>GD20241126004</code></td>
+          <td>路灯损坏需要维修 · 已提交</td>
+          <td style="color:var(--ink3)">没有这一行</td>
+        </tr>
+        <tr>
+          <td><span class="pill extra">忘删</span></td>
+          <td><code>GD20241125099</code></td>
+          <td style="color:var(--ink3)">没有这一行</td>
+          <td>上月路灯维修（已办结未删除）· 已办结</td>
+        </tr>
+        <tr>
+          <td><span class="pill diff">状态不一致</span></td>
+          <td><code>GD20241126007</code></td>
+          <td>已办结</td>
+          <td>处理中</td>
+        </tr>
+        <tr>
+          <td><span class="pill diff">状态不一致</span></td>
+          <td><code>GD20241126013</code></td>
+          <td>已办结</td>
+          <td>已提交</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div class="cols">
+    <div class="panel">
+      <h3>为什么不用「自动翻页」一句话带过</h3>
+      <p>
+        这个工具刻意不替人点「下一页」。真实系统里翻页常带筛选条件、排序、甚至权限差异，
+        自动点很容易翻到一个用户没看过的页，然后拿着错的数据下结论。
+      </p>
+      <p>
+        所以它跟的是人的节奏：你翻，它读；你说翻完了，它才判。代价是要多点两下，
+        收益是结论永远对得上你眼睛看到的东西。
+      </p>
+    </div>
+    <div class="panel">
+      <h3>演示环境的三个限制</h3>
+      <ul>
+        <li><b>不联网</b>：卡片类页面的视觉识别要调模型，这里返回「未接入」。</li>
+        <li><b>台账是内置的</b>：真实使用时点「选择台账」上传自己的 xlsx。</li>
+        <li><b>不写回系统</b>：产品从设计上只读，任何情况下都不会替你在系统里改数据。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot">
+    <a href="../index.html">← 项目首页</a>
+    <a href="../prd.html">需求文档（九要素 PRD）</a>
+    <a href="../eval.html">评测报告（50 条标注集）</a>
+  </div>
+</main>
+
+<script src="ledger.data.js"></script>
+<script src="ext/scripts.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var frame = document.getElementById("sys");
+  var boot = document.getElementById("boot");
+  var extBtn = document.getElementById("extBtn");
+  var LEDGER_KEY = "ledger_file";
+
+  function fail(msg) {
+    boot.classList.remove("gone");
+    boot.innerHTML = '<div><div>演示加载失败</div><div class="err">' + msg + "</div></div>";
+  }
+
+  /**
+   * 把 chrome.* 装到 iframe 的 window 上。
+   *
+   * 只实现扩展真正用到的那几个方法，语义按 Chrome 文档来：
+   *   storage.local.get 支持 字符串 / 数组 / 对象 / 空 四种入参，返回 Promise
+   *   set / remove 返回 Promise
+   *   runtime.sendMessage 在演示环境里对视觉通道回一个诚实的「未接入」
+   * 台账预先塞进存储，main.js 启动时的 restoreLedger() 会自己把它读进来 ——
+   * 走的是真实的载入链路，没有绕过任何代码。
+   */
+  function installEnv(w, version) {
+    var mem = Object.create(null);
+    mem[LEDGER_KEY] = {
+      name: window.DEMO_LEDGER.name,
+      data: window.DEMO_LEDGER.b64,
+      savedAt: Date.now()
+    };
+
+    function clone(v) {
+      return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+    }
+
+    function pick(keys) {
+      var out = {};
+      if (keys == null) {
+        Object.keys(mem).forEach(function (k) { out[k] = clone(mem[k]); });
+        return out;
+      }
+      if (typeof keys === "string") {
+        if (keys in mem) out[keys] = clone(mem[keys]);
+        return out;
+      }
+      if (Array.isArray(keys)) {
+        keys.forEach(function (k) { if (k in mem) out[k] = clone(mem[k]); });
+        return out;
+      }
+      Object.keys(keys).forEach(function (k) {
+        out[k] = k in mem ? clone(mem[k]) : keys[k];
+      });
+      return out;
+    }
+
+    var area = {
+      get: function (keys) { return Promise.resolve(pick(keys)); },
+      set: function (obj) {
+        Object.keys(obj || {}).forEach(function (k) { mem[k] = clone(obj[k]); });
+        return Promise.resolve();
+      },
+      remove: function (keys) {
+        (Array.isArray(keys) ? keys : [keys]).forEach(function (k) { delete mem[k]; });
+        return Promise.resolve();
+      },
+      clear: function () { mem = Object.create(null); return Promise.resolve(); },
+      getBytesInUse: function () { return Promise.resolve(0); }
+    };
+
+    w.chrome = {
+      storage: { local: area, sync: area },
+      runtime: {
+        id: "demo",
+        lastError: null,
+        getManifest: function () {
+          return { version: version, name: "表格核对助手", manifest_version: 3 };
+        },
+        getURL: function (p) { return p; },
+        sendMessage: function (msg) {
+          var type = msg && msg.type;
+          if (type === "GD_VISION_CONFIG") {
+            return Promise.resolve({ ok: true, ready: false, text: "演示环境未接入模型" });
+          }
+          if (type === "GD_OPEN_OPTIONS") { return Promise.resolve({ ok: true }); }
+          return Promise.resolve({ ok: false, error: "演示环境不联网" });
+        }
+      }
+    };
+  }
+
+  function loadScript(doc, src) {
+    return new Promise(function (res, rej) {
+      var s = doc.createElement("script");
+      s.src = src;
+      s.async = false;
+      s.onload = function () { res(); };
+      s.onerror = function () { rej(new Error("脚本加载失败：" + src)); };
+      doc.head.appendChild(s);
+    });
+  }
+
+  function getVersion() {
+    return fetch("ext/manifest.json")
+      .then(function (r) { return r.json(); })
+      .then(function (m) { return m.version; })
+      .catch(function () { return "0.22.0"; });
+  }
+
+  async function bootDemo() {
+    if (!window.GD_FILES || !window.DEMO_LEDGER) {
+      throw new Error("缺少 demo 资源，请先运行 工作脚本/build_site.py");
+    }
+    var w = frame.contentWindow;
+    var doc = frame.contentDocument;
+    if (!w || !doc) throw new Error("无法访问演示页面（跨域？请用 http 打开）");
+
+    var version = await getVersion();
+    installEnv(w, version);
+
+    for (var i = 0; i < window.GD_FILES.length; i++) {
+      await loadScript(doc, "ext/" + window.GD_FILES[i]);
+    }
+
+    if (!w.__GONGDAN_ASSIST) throw new Error("扩展脚本没有完成初始化");
+    w.__GONGDAN_ASSIST.start();
+    boot.classList.add("gone");
+  }
+
+  frame.addEventListener("load", function () {
+    bootDemo().catch(function (e) {
+      fail((e && e.message) || String(e));
+    });
+  });
+
+  extBtn.addEventListener("click", function () {
+    var w = frame.contentWindow;
+    if (w && w.__GONGDAN_ASSIST) w.__GONGDAN_ASSIST.toggle();
+  });
+
+  // ---------------------------------------------------------------- 一键演示
+  // 只是替人把上面三步的按钮依次点一遍，不调任何内部函数，
+  // 所以看到的界面变化和自己手点完全一致。
+  var autoBtn = document.getElementById("autoBtn");
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  function allButtons(w) {
+    var bs = [];
+    w.document.querySelectorAll("*").forEach(function (e) {
+      if (e.shadowRoot) {
+        bs = bs.concat([].slice.call(e.shadowRoot.querySelectorAll("button")));
+      }
+    });
+    return bs.filter(function (b) { return b.getClientRects().length && !b.disabled; });
+  }
+
+  function pick(w, candidates) {
+    var bs = allButtons(w);
+    for (var i = 0; i < candidates.length; i++) {
+      var t = candidates[i];
+      var exact = bs.filter(function (b) { return b.textContent.trim() === t; });
+      if (exact.length) return exact[0];
+      var loose = bs.filter(function (b) { return b.textContent.indexOf(t) >= 0; });
+      if (loose.length) return loose[0];
+    }
+    return null;
+  }
+
+  async function autoRun() {
+    var w = frame.contentWindow;
+    if (!w || !w.__GONGDAN_ASSIST) return;
+    var idle = autoBtn.textContent;
+    autoBtn.disabled = true;
+    autoBtn.textContent = "正在演示…";
+    var seq = [
+      { t: ["采集本页并预览"], d: 1700 },
+      { t: ["确认采集并进入核对", "仍然进入核对"], d: 1500 },
+      { page: true, d: 2300 },
+      { t: ["翻完了，去确认"], d: 2300 },
+      { t: ["确认采集并进入核对", "仍然进入核对"], d: 1500 },
+      { t: ["进入核对"], d: 1800 },
+    ];
+    try {
+      for (var i = 0; i < seq.length; i++) {
+        var s = seq[i];
+        if (s.page) {
+          // 中间的「翻到第 2 页」直接点业务系统自己的按钮
+          var nx = [].slice.call(frame.contentDocument.querySelectorAll("button"))
+            .filter(function (b) { return b.textContent.trim() === "下一页" && !b.disabled; })[0];
+          if (nx) nx.click();
+          await wait(s.d);
+          continue;
+        }
+        var b = pick(w, s.t);
+        if (b) b.click();
+        await wait(s.d);
+      }
+    } finally {
+      autoBtn.disabled = false;
+      autoBtn.textContent = idle;
+    }
+  }
+
+  autoBtn.addEventListener("click", autoRun);
+})();
+</script>
+</body>
+</html>

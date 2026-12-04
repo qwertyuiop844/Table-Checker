@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "表格核对助手",
+  "short_name": "表格核对",
+  "version": "0.22.0",
+  "description": "网页列表与 Excel 台账逐条核对：漏录、忘删、改错一次列出，每条带网页原值与位置。默认全本地运行，不传数据；卡片页可选开启视觉识别。",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://open.bigmodel.cn/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "表格核对助手：点一下读取当前页面的表格",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  }
+}
