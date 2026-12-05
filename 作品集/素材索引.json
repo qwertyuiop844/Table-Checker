@@ -7,12 +7,14 @@
   "updated": "2026-12-05",
   "role": "产品定义 + 交互 + 规则设计 + 评测（独立完成，VibeCoding）",
   "source": "作品集/00_总览与复用块.md",
-  "tags": ["B端效率工具", "浏览器扩展", "规则优先", "AI兜底", "人工确认", "评测驱动"],
-  "links": {
-    "demo": "https://zhao-hx7256.github.io/Table-Checker/docs/demo/",
-    "prd": "https://zhao-hx7256.github.io/Table-Checker/docs/prd.html",
-    "eval": "https://zhao-hx7256.github.io/Table-Checker/docs/eval.html"
-  },
+  "tags": [
+    "B端效率工具",
+    "浏览器扩展",
+    "规则优先",
+    "AI兜底",
+    "人工确认",
+    "评测驱动"
+  ],
   "metrics": {
     "code": "18159 行 / 35 个 JS 文件（33 个按序注入页面）",
     "tests": "685 项离线单测（19 组）",
@@ -143,7 +145,6 @@
   "honesty_notes": [
     "「核对耗时 20–30 分钟降到 5 分钟内」是目标值，未做用户计时，不得当实测引用",
     "标注集为单人 50 条，不足算置信区间，已在评测章节主动披露",
-    "无服务端、无线上埋点，效果漂移靠版本对照与真实站点抽测",
-    "各文件中的 links 指向线上 /docs 段；若 Pages 源改为 main /docs，去掉 /docs 即可"
+    "无服务端、无线上埋点，效果漂移靠版本对照与真实站点抽测"
   ]
 }

@@ -18,16 +18,13 @@ metrics:
   features: 3 个核心功能（F1 新增查漏 / F2 办结查删 / F3 字段比对）
   degrade: 4 级降级阶梯（L0 规则直读 → L3 人工确认）
   gate: 4 条验收标准
-links:
-  demo: https://zhao-hx7256.github.io/Table-Checker/docs/demo/
-  prd_full: https://zhao-hx7256.github.io/Table-Checker/docs/prd.html
 ---
 
 # 精简版 PRD
 
 > 项目一句话：一个 Edge 扩展，把网页列表和 Excel 台账按主键逐条比对，输出可核验的差异清单。
 
-这是给作品集看的精简版，只保留「定义产品是什么、不做什么、怎么判失败」的部分。完整九要素 PRD（含大模型选型、提示词工程、数据集、评测体系、效果保障、API 方案）另见站点上的 `prd.html`。
+这是给作品集看的精简版，只保留「定义产品是什么、不做什么、怎么判失败」的部分。完整九要素 PRD（含大模型选型、提示词工程、数据集、评测体系、效果保障、API 方案）见项目内的 `PRD.md`。
 
 ## 定位与边界
 
